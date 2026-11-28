@@ -126,6 +126,10 @@ pkgs.testers.nixosTest {
 
     machine.start()
     machine.wait_for_unit("postgresql.service")
+    # ensureDatabases/ensureUsers run in the separate postgresql-setup
+    # oneshot, which can still be running after postgresql.service is up.
+    # Migrating before it finishes races the "root" role into existence.
+    machine.wait_for_unit("postgresql-setup.service")
     migrate = [
         "env", "PYTHONPATH=${cratediggerSrc}",
         "${pythonEnv}/bin/python", "${cratediggerSrc}/scripts/migrate_db.py",
