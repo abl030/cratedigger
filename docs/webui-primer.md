@@ -716,7 +716,8 @@ not on anyone's list.
   `adopt_download_log_id` and `displace_after_import: true`. The request
   moves to that release, this candidate is force-imported there, and the
   current copy is removed only after that import completes (the importer's
-  `displacement` receipt); a failed import leaves it. The album's other
+  `displacement` receipt), and the old request goes with it; a failed import
+  leaves both. The album's other
   waiting candidates are deleted at once, as with any Replace. The panel
   says all of that before the confirm.
 - **Check other pressings** (issue #1445) — a button beside the track-length

@@ -453,6 +453,13 @@ class _ForceDisplacementDB(_ForceActionCleanupDB, Protocol):
 
     def get_request(self, request_id: int) -> AlbumRequestRow | None: ...
 
+    def delete_replaced_predecessor(
+        self,
+        request_id: int,
+        *,
+        expected_release_id: str,
+    ) -> int | None: ...
+
     def list_terminal_force_displacement_jobs(self) -> list[ImportJob]: ...
 
 
@@ -1052,21 +1059,21 @@ def _displace_after_force_import(
             "error": f"{type(exc).__name__}: {exc}",
         }
     if isinstance(outcome, BeetsDeleteCompleted):
-        return {
+        return _retire_old_request(db, job, {
             **receipt,
             "success": True,
             "outcome": "removed",
             "former_album_path": outcome.former_album_path,
             "deleted_tracks": outcome.deleted_tracks,
-        }
+        })
     if outcome.reason in _DISPLACEMENT_ALREADY_GONE:
-        return {
+        return _retire_old_request(db, job, {
             **receipt,
             "success": True,
             "outcome": "not_present",
             "reason": outcome.reason,
             "detail": outcome.detail,
-        }
+        })
     return {
         **receipt,
         "success": False,
@@ -1075,6 +1082,38 @@ def _displace_after_force_import(
         "detail": outcome.detail,
         "album_still_present": outcome.album_still_present,
     }
+
+
+def _retire_old_request(
+    db: _ForceDisplacementDB,
+    job: ImportJob,
+    receipt: dict[str, object],
+) -> dict[str, object]:
+    """Delete the superseded request once its copy is gone from Beets.
+
+    The operator chose to hold the album as another release, so the old
+    request has nothing left to track. A failure leaves the receipt
+    unproven: the startup replay retries the whole step, and the album
+    delete then answers ``not_present``.
+    """
+    expected = receipt.get("expected_release_id")
+    if job.request_id is None or not isinstance(expected, str):
+        return {**receipt, "deleted_request_id": None}
+    try:
+        deleted = db.delete_replaced_predecessor(
+            job.request_id, expected_release_id=expected,
+        )
+    except Exception as exc:
+        logger.exception(
+            "Deleting the replaced request after job %s failed", job.id,
+        )
+        return {
+            **receipt,
+            "success": False,
+            "outcome": "request_delete_failed",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    return {**receipt, "deleted_request_id": deleted}
 
 
 def _record_force_displacement(

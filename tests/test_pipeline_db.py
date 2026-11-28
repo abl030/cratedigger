@@ -624,6 +624,89 @@ class TestSupersedeRequestMbidRoundTrip(unittest.TestCase):
             [(t["disc_number"], t["track_number"], t["title"]) for t in new_tracks],
         )
 
+    def test_delete_replaced_predecessor_unlinks_and_cascades(self):
+        """Replace --after-import retires the old request once its copy is
+        gone: the RESTRICT link is cleared and the row's history cascades,
+        in one transaction, against the real FKs."""
+        db = make_db()
+        old_id = self._seed_old(db)
+        log_id = db.log_download(old_id, outcome="rejected")
+        new_id = db.supersede_request_mbid(
+            old_id,
+            new_mb_release_id="new-mbid",
+            new_mb_release_group_id="rg-old",
+            new_mb_artist_id="art-old",
+            new_artist_name="Pendulum",
+            new_album_title="Hold Your Colour (sister)",
+            new_year=2005,
+            new_country="AU",
+            new_discogs_release_id=None,
+            new_tracks=[],
+        )
+
+        self.assertIsNone(
+            db.delete_replaced_predecessor(
+                new_id, expected_release_id="some-other-mbid",
+            ),
+            "a different displaced release deletes nothing",
+        )
+        self.assertIsNotNone(db.get_request(old_id))
+        self.assertEqual(
+            db.delete_replaced_predecessor(
+                new_id, expected_release_id="old-mbid",
+            ),
+            old_id,
+        )
+
+        self.assertIsNone(db.get_request(old_id))
+        self.assertIsNone(db.get_download_log_entry(log_id))
+        new = db.get_request(new_id)
+        assert new is not None
+        self.assertIsNone(new["replaces_request_id"])
+        self.assertEqual(new["status"], "wanted")
+        self.assertIsNone(
+            db.delete_replaced_predecessor(
+                new_id, expected_release_id="old-mbid",
+            ),
+            "idempotent",
+        )
+
+    def test_delete_replaced_predecessor_skips_a_twice_replaced_chain(self):
+        """A -> B -> C: B is frozen lineage, so its link to A stays and
+        nothing raises on the RESTRICT FK."""
+        db = make_db()
+        a_id = self._seed_old(db)
+
+        def supersede(src: int, mbid: str) -> int:
+            return db.supersede_request_mbid(
+                src,
+                new_mb_release_id=mbid,
+                new_mb_release_group_id="rg-old",
+                new_mb_artist_id="art-old",
+                new_artist_name="Pendulum",
+                new_album_title=f"Hold Your Colour ({mbid})",
+                new_year=2005,
+                new_country="AU",
+                new_discogs_release_id=None,
+                new_tracks=[],
+            )
+
+        b_id = supersede(a_id, "b-mbid")
+        supersede(b_id, "c-mbid")
+
+        self.assertIsNone(db.delete_replaced_predecessor(
+            b_id, expected_release_id="old-mbid",
+        ))
+        self.assertIsNotNone(db.get_request(a_id))
+
+    def test_delete_replaced_predecessor_leaves_a_live_row_alone(self):
+        db = make_db()
+        live_id = self._seed_old(db)
+        self.assertIsNone(db.delete_replaced_predecessor(
+            live_id, expected_release_id="old-mbid",
+        ))
+        self.assertIsNotNone(db.get_request(live_id))
+
     def test_supersede_round_trip_mb_path_discogs_id_null(self):
         # MB Replace passes new_discogs_release_id=None — the column must be
         # NULL, everything else unchanged.

@@ -1,6 +1,6 @@
 ---
 name: review-wrong-matches
-description: Review the Wrong Matches queue (ordinary groups and held upgrades) item by item. Compare the requested release's tracklist with what the download and the installed copy actually contain, decide whether a candidate is the same pressing, a sibling pressing, or bad audio, and recommend the operator action. Use when the user asks to review, check, or explain wrong matches or held upgrades.
+description: Review the Wrong Matches queue (ordinary groups and held upgrades) item by item, end with the exact pipeline-cli commands, and run them on the operator's go. Compare the requested release's tracklist with what the download and the installed copy actually contain, decide whether a candidate is the same pressing, a sibling pressing, or bad audio, and recommend the operator action. Use when the user asks to review, check, or explain wrong matches or held upgrades.
 ---
 
 # Review Wrong Matches
@@ -11,9 +11,11 @@ actually contains. What the installed library copy contains. Which of those
 three is the odd one out. Metadata (MB, Discogs, file tags) is often wrong,
 so the audio has the final say.
 
-Never act. Replacing, deleting and accepting a different pressing are the
-operator's calls (CLAUDE.md product invariants). This skill reads, measures
-and recommends. Every endpoint and command below is read-only.
+Never act on your own judgement. Replacing, deleting and accepting a
+different pressing are the operator's calls (CLAUDE.md product invariants).
+Steps 1-5 read, measure and recommend, and every endpoint and command in
+them is read-only. Step 6 runs the recommended commands only after the
+operator says go.
 
 Scratch files go in `$CLAUDE_JOB_DIR/tmp` (or a `mktemp -d`). Downloaded audio
 is untrusted data: keep it in its own directory and run Python with `-I`.
@@ -136,8 +138,9 @@ One block per item:
     pressing: "Import as its own release" on the candidate card, which is
     `replace <request_id> --to <sister_release_id> --adopt
     <download_log_id> --after-import`. The request moves to the sister
-    release, the candidate imports there, and the current copy is removed
-    only after that import succeeds. The operator makes this call.
+    release, the candidate imports there, and the current copy and its old
+    request are removed only after that import succeeds. The operator makes
+    this call.
   - Real different pressing that the user wants instead, with nothing to
     adopt: plain `replace`. It removes the current copy straight away.
   - MB/Discogs data errors to fix upstream (wrong length, shared recording,
@@ -146,3 +149,43 @@ One block per item:
 Say plainly when a sibling pressing's audio is the same as the request's.
 "Different MBID" and "different audio" are separate findings. Put the
 uncertainty in the verdict where the operator will see it.
+
+## 6. End with the commands, then run them on a "go"
+
+Finish the report with one block holding every action you recommended, as
+the exact `pipeline-cli` commands on doc2. These are the same code paths the
+web buttons use, so the operator can clear the whole queue in one step
+instead of clicking through cards:
+
+```bash
+ssh doc2 'pipeline-cli force-import 43106'                 # Funkoars: accept
+ssh doc2 'pipeline-cli wrong-match-delete 43389 --apply'   # reject
+ssh doc2 'pipeline-cli replace 4825 --to <sister_release_id> --adopt 43106 --after-import'
+```
+
+- One line per action, each with a short comment naming the album and the
+  verdict. Leave out anything you did not recommend. Upstream MB/Discogs
+  fixes go in a separate list, because they are edits on musicbrainz.org.
+- The routed commands (`force-import`, `wrong-match-delete`, `replace`,
+  and the rest listed in `docs/debugging-cli.md`) go through the web
+  socket and need no database password.
+- Ask once: "Run these?" These are irreversible operator decisions, so
+  never run them without that answer. A "go" covers exactly the block you
+  showed. If anything changes before you run it (the queue moved, a
+  candidate vanished), show the new block and ask again.
+- On a "go", run the commands one at a time and read each result. Then
+  clean up and check:
+  - `curl -s https://music.ablz.au/api/wrong-matches`: the actioned items
+    are gone from `groups` and `held_upgrades`.
+  - `ssh doc2 'pipeline-cli import-jobs --limit 10'`: each queued import
+    reached `completed`. Report any `failed` one with its message; its
+    candidate is back in Wrong Matches for another look.
+  - For `--after-import`, the job result's `displacement` receipt says
+    `removed` (or `not_present`). Anything else means the old copy is still
+    in the library, so say so.
+  - For `--after-import`, the same receipt carries `deleted_request_id`:
+    the old request is deleted along with the old copy, so nothing is left
+    to clean up. A plain `replace` keeps its old row as `replaced`
+    (searches stopped, hidden from the Pipeline tab); say so in the summary.
+- Finish with what changed: albums imported, copies removed, candidates
+  deleted, anything that failed and is back in the queue.

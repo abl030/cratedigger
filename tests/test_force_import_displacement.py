@@ -72,8 +72,13 @@ def _failed(reason: BeetsDeleteFailureReason, *, still_present: bool = True):
 class _Case(unittest.TestCase):
     def setUp(self) -> None:
         self.db = FakePipelineDB()
+        # Request 42 is the old pressing Replace superseded; 43 replaced it.
+        self.db.seed_request(make_request_row(
+            id=42, mb_release_id=OLD_MBID, status="replaced",
+        ))
         self.db.seed_request(make_request_row(
             id=43, mb_release_id=NEW_MBID, status="imported",
+            replaces_request_id=42,
         ))
         self.beets = FakeBeetsDB()
         self.beets.set_album_ids_for_release(NEW_MBID, [88])
@@ -150,6 +155,86 @@ class TestDisplaceAfterForceImport(_Case):
         self.assertEqual(receipt["outcome"], "removed")
         self.assertEqual(receipt["album_id"], 77)
         self.assertEqual(receipt["new_album_id"], 88)
+
+    def test_the_old_request_goes_with_the_old_copy(self):
+        receipt = self._displace(self._job())
+
+        assert receipt is not None
+        self.assertTrue(receipt["success"])
+        self.assertEqual(receipt["deleted_request_id"], 42)
+        self.assertIsNone(self.db.get_request(42))
+        new = self.db.get_request(43)
+        assert new is not None
+        self.assertIsNone(new["replaces_request_id"])
+
+    def test_old_request_also_goes_when_the_copy_was_already_gone(self):
+        receipt = self._displace(
+            self._job(), _failed("album_not_found", still_present=False),
+        )
+
+        assert receipt is not None
+        self.assertTrue(receipt["success"])
+        self.assertEqual(receipt["deleted_request_id"], 42)
+        self.assertIsNone(self.db.get_request(42))
+
+    def test_old_request_stays_while_the_old_copy_stays(self):
+        for outcome_fn in (_failed("filesystem_error"),):
+            receipt = self._displace(self._job(), outcome_fn)
+            assert receipt is not None
+            self.assertFalse(receipt["success"])
+            self.assertNotIn("deleted_request_id", receipt)
+            self.assertIsNotNone(self.db.get_request(42))
+
+    def test_no_predecessor_is_fine(self):
+        new = self.db.get_request(43)
+        assert new is not None
+        self.db.seed_request({**new, "replaces_request_id": None})
+        self.db.delete_request(42)
+
+        receipt = self._displace(self._job())
+
+        assert receipt is not None
+        self.assertTrue(receipt["success"])
+        self.assertIsNone(receipt["deleted_request_id"])
+
+    def test_a_request_replaced_again_keeps_its_lineage(self):
+        """Review of #1485: if the new request was itself replaced before
+        cleanup ran, its link is frozen lineage. Skip, do not fail forever."""
+        new = self.db.get_request(43)
+        assert new is not None
+        self.db.seed_request({**new, "status": "replaced"})
+
+        receipt = self._displace(self._job())
+
+        assert receipt is not None
+        self.assertTrue(receipt["success"])
+        self.assertIsNone(receipt["deleted_request_id"])
+        self.assertIsNotNone(self.db.get_request(42))
+
+    def test_only_the_displaced_release_request_is_deleted(self):
+        old = self.db.get_request(42)
+        assert old is not None
+        self.db.seed_request({
+            **old, "mb_release_id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+        })
+
+        receipt = self._displace(self._job())
+
+        assert receipt is not None
+        self.assertIsNone(receipt["deleted_request_id"])
+        self.assertIsNotNone(self.db.get_request(42))
+
+    def test_a_failed_request_delete_is_retried(self):
+        def boom(request_id: int, *, expected_release_id: str) -> int | None:
+            raise RuntimeError("db down")
+
+        with patch.object(self.db, "delete_replaced_predecessor", boom):
+            receipt = self._displace(self._job())
+
+        assert receipt is not None
+        self.assertFalse(receipt["success"])
+        self.assertEqual(receipt["outcome"], "request_delete_failed")
+        self.assertIsNotNone(self.db.get_request(42))
 
     def test_ordinary_force_import_has_no_receipt(self):
         self.assertIsNone(self._displace(self._job(displace=None)))

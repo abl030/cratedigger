@@ -94,6 +94,7 @@ t.section('renderOwnReleasePanel() says what happens, escapes, and confirms inli
 {
   const html = renderOwnReleasePanel(43106, 4825, ownReleaseChoices(CHECK), CHECK.sentences);
   t.contains(html, 'Your current copy stays until the import succeeds', 'explains the order');
+  t.contains(html, 'and so is the old request for it', 'says the old request goes too');
   t.contains(html, 'Any other copies waiting here for this album are deleted now.', 'says what goes now');
   t.contains(html, `value="${ITUNES}" checked`, 'first choice preselected');
   t.contains(html, 'name="own-release-43106"', 'radios grouped per candidate');
