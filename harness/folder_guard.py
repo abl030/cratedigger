@@ -119,6 +119,23 @@ def _field(model: object, name: str) -> str:
     return str(value)
 
 
+def clear_path_memos(lib: Library) -> None:
+    """Empty every path-format memo cache Beets keeps on ``lib``.
+
+    Beets memoizes ``%aunique``/``%tunique`` results in ``_memotable`` and,
+    from beetbox/beets@50c89a25, per-collision-group work in
+    ``_group_memotable``. Clearing every ``_*memotable`` dict covers both and
+    any cache a later Beets adds under the same naming, while older Beets
+    without the group table need no special case.
+    """
+    for name, value in vars(lib).items():
+        if (
+            name.startswith("_") and name.endswith("memotable")
+            and isinstance(value, dict)
+        ):
+            value.clear()
+
+
 @contextmanager
 def albums_excluded_from_lookup(
     lib: Library, album_ids: Iterable[int],
@@ -127,9 +144,10 @@ def albums_excluded_from_lookup(
 
     ``%aunique`` resolves an album's siblings with ``lib.albums(query)`` in
     every Beets era the harness supports, so this renders paths as though
-    the excluded albums were already gone, with no database write. The
-    memo table is cleared on entry and exit: values memoized while the
-    duplicates are hidden must not leak into Beets' own later move.
+    the excluded albums were already gone, with no database write. Every
+    memo table is cleared on entry and exit (``clear_path_memos``): values
+    memoized while the duplicates are hidden must not leak into Beets' own
+    later move.
     """
     hidden = frozenset(album_ids)
     original = lib.albums
@@ -143,13 +161,13 @@ def albums_excluded_from_lookup(
             if album.id not in hidden
         ]
 
-    lib._memotable.clear()
+    clear_path_memos(lib)
     vars(lib)["albums"] = albums
     try:
         yield
     finally:
         vars(lib).pop("albums", None)
-        lib._memotable.clear()
+        clear_path_memos(lib)
 
 
 def planned_destinations(

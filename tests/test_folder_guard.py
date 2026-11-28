@@ -22,7 +22,9 @@ from beets import config
 from beets.library import Album, Item, Library
 from beets.util import MoveOperation
 
-from harness.folder_guard import find_folder_collision, planned_destinations
+from harness.folder_guard import (
+    clear_path_memos, find_folder_collision, planned_destinations,
+)
 
 TEMPLATE = "$albumartist/$album%aunique{}/$track $title"
 
@@ -79,7 +81,7 @@ with tempfile.TemporaryDirectory() as d:
     assert visible != planned, (visible, planned)
     assert find_folder_collision(lib, new, new_items, {old.id}) is None
     old.remove(delete=True)
-    lib._memotable.clear()
+    clear_path_memos(lib)
     new.move(MoveOperation.MOVE)
     actual = tuple(os.fsdecode(i.path) for i in new.items())
     assert actual == planned, (actual, planned)
@@ -163,6 +165,25 @@ with tempfile.TemporaryDirectory() as d:
     hidden_self = planned_destinations(lib, new_items, {new.id})
     assert os.path.dirname(hidden_self[0]) == folder_of(first), hidden_self
 print("SIBLING_BRACKET_OK")
+
+# 7. clear_path_memos empties every Beets memo table (#1482: Beets tip added
+#    _group_memotable beside _memotable) and leaves other dicts alone. It
+#    goes through vars(lib): the pinned Beets has no group table.
+with tempfile.TemporaryDirectory() as d:
+    lib = world(d)
+    memos = vars(lib)
+    memos["_memotable"]["key"] = "x"
+    memos["_group_memotable"] = {"group": (1, "y")}
+    memos["_unrelated"] = {"keep": 1}
+    clear_path_memos(lib)
+    assert memos["_memotable"] == {}, memos["_memotable"]
+    assert memos["_group_memotable"] == {}, memos["_group_memotable"]
+    assert memos["_unrelated"] == {"keep": 1}, memos["_unrelated"]
+    del memos["_group_memotable"]
+    memos["_memotable"]["key"] = "x"
+    clear_path_memos(lib)
+    assert memos["_memotable"] == {}, memos["_memotable"]
+print("MEMO_TABLES_OK")
 '''
 
 
@@ -401,7 +422,7 @@ class TestFolderGuardRealBeets(unittest.TestCase):
         )
         for marker in ("EQUIVALENCE_OK", "REPLACE_RULE_COLLISION_OK",
                        "UNOWNED_FILES_OK", "DUPLICATE_SET_OK",
-                       "SIBLING_BRACKET_OK"):
+                       "SIBLING_BRACKET_OK", "MEMO_TABLES_OK"):
             self.assertIn(marker, proc.stdout)
 
 
