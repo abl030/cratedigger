@@ -745,6 +745,56 @@ class _RequestsMixin(_PipelineDBBase):
             return new_id
 
 
+    def delete_replaced_predecessor(self, request_id: int) -> int | None:
+        """Delete the ``replaced`` row that ``request_id`` superseded.
+
+        Replace ``--after-import`` calls this once the old copy is gone from
+        Beets: the operator moved the album to another release, so the old
+        request has nothing left to track. One transaction locks the new
+        row, confirms its predecessor is still ``replaced``, clears the
+        ``replaces_request_id`` link (``ON DELETE RESTRICT``) and deletes
+        the old row. Its history cascades with it (download_log,
+        search_log, source_denylist, search_plans, album_tracks); evidence
+        rows keep their ``SET NULL`` links, as for any request delete.
+
+        Returns the deleted id, or ``None`` when there is no predecessor (or
+        it is no longer a ``replaced`` row). Idempotent.
+        """
+        with self._atomic(), self.conn.cursor(
+            cursor_factory=psycopg2.extras.RealDictCursor,
+        ) as cur:
+            cur.execute(
+                "SELECT replaces_request_id FROM album_requests "
+                "WHERE id = %s FOR UPDATE",
+                (request_id,),
+            )
+            row = cur.fetchone()
+            if row is None or row["replaces_request_id"] is None:
+                self.conn.rollback()
+                return None
+            old_id = int(row["replaces_request_id"])
+            cur.execute(
+                "SELECT status FROM album_requests WHERE id = %s FOR UPDATE",
+                (old_id,),
+            )
+            old = cur.fetchone()
+            if old is None or old["status"] != "replaced":
+                self.conn.rollback()
+                return None
+            cur.execute(
+                "UPDATE album_requests SET replaces_request_id = NULL, "
+                "updated_at = %s WHERE id = %s AND status != 'replaced'",
+                (datetime.now(UTC), request_id),
+            )
+            cur.execute(
+                "DELETE FROM album_requests "
+                "WHERE id = %s AND status = 'replaced'",
+                (old_id,),
+            )
+            deleted = cur.rowcount > 0
+            self.conn.commit()
+            return old_id if deleted else None
+
     def delete_request(self, request_id: int) -> bool:
         # Evidence rows are content-addressed after migration 021 — they are
         # NOT deleted when the request is deleted. Addressing FKs on

@@ -101,7 +101,7 @@ export function renderOwnReleasePanel(logId, requestId, choices, sentences = [])
   const name = `own-release-${logId}`;
   const intro = '<div class="own-release-intro">'
     + 'Import this copy as the release you pick. This request will follow that release from now on. '
-    + 'Your current copy stays until the import succeeds, and is removed after that; if the import fails, your current copy stays. '
+    + 'Your current copy stays until the import succeeds; after that it is removed, and so is the old request for it. If the import fails, your current copy stays. '
     + 'Any other copies waiting here for this album are deleted now.'
     + '</div>';
   const said = sentences
@@ -250,7 +250,7 @@ export async function confirmOwnRelease(logId, requestId, button) {
   if (ok && data?.outcome === 'replaced') {
     const job = data.adopt_import_job_id;
     const kept = data.displace_album_id != null
-      ? ' Your current copy stays until it imports, then it is removed.'
+      ? ' Your current copy stays until it imports, then it and its old request are removed.'
       : '';
     const warnings = Array.isArray(data.warnings) ? data.warnings : [];
     panel.innerHTML = `<div class="own-release-done">`
