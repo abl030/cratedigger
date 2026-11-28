@@ -745,7 +745,12 @@ class _RequestsMixin(_PipelineDBBase):
             return new_id
 
 
-    def delete_replaced_predecessor(self, request_id: int) -> int | None:
+    def delete_replaced_predecessor(
+        self,
+        request_id: int,
+        *,
+        expected_release_id: str,
+    ) -> int | None:
         """Delete the ``replaced`` row that ``request_id`` superseded.
 
         Replace ``--after-import`` calls this once the old copy is gone from
@@ -757,28 +762,47 @@ class _RequestsMixin(_PipelineDBBase):
         search_log, source_denylist, search_plans, album_tracks); evidence
         rows keep their ``SET NULL`` links, as for any request delete.
 
-        Returns the deleted id, or ``None`` when there is no predecessor (or
-        it is no longer a ``replaced`` row). Idempotent.
+        Deletes only when the predecessor's MB or Discogs release id equals
+        ``expected_release_id`` (the album that was displaced), and only
+        while ``request_id`` itself is not ``replaced``: a request that was
+        replaced again is a frozen lineage row, so its link is left alone.
+
+        Returns the deleted id, or ``None`` when nothing qualifies.
+        Idempotent.
         """
         with self._atomic(), self.conn.cursor(
             cursor_factory=psycopg2.extras.RealDictCursor,
         ) as cur:
             cur.execute(
-                "SELECT replaces_request_id FROM album_requests "
+                "SELECT status, replaces_request_id FROM album_requests "
                 "WHERE id = %s FOR UPDATE",
                 (request_id,),
             )
             row = cur.fetchone()
-            if row is None or row["replaces_request_id"] is None:
+            if (
+                row is None
+                or row["replaces_request_id"] is None
+                or row["status"] == "replaced"
+            ):
                 self.conn.rollback()
                 return None
             old_id = int(row["replaces_request_id"])
             cur.execute(
-                "SELECT status FROM album_requests WHERE id = %s FOR UPDATE",
+                "SELECT status, mb_release_id, discogs_release_id "
+                "FROM album_requests WHERE id = %s FOR UPDATE",
                 (old_id,),
             )
             old = cur.fetchone()
-            if old is None or old["status"] != "replaced":
+            expected = normalize_release_id(expected_release_id)
+            if (
+                old is None
+                or old["status"] != "replaced"
+                or not expected
+                or expected not in {
+                    normalize_release_id(old["mb_release_id"]),
+                    normalize_release_id(old["discogs_release_id"]),
+                }
+            ):
                 self.conn.rollback()
                 return None
             cur.execute(

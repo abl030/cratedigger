@@ -1310,14 +1310,34 @@ class _FakeRequestsMixin(_FakePipelineDBBase):
             [self._request_presentation_copy(r) for r in rows],
         )
 
-    def delete_replaced_predecessor(self, request_id: int) -> int | None:
+    def delete_replaced_predecessor(
+        self,
+        request_id: int,
+        *,
+        expected_release_id: str,
+    ) -> int | None:
         """Mirror of the real transaction in ``lib/pipeline_db/requests.py``."""
+        from lib.release_identity import normalize_release_id
+
         row = self._requests.get(request_id)
-        if row is None or row.get("replaces_request_id") is None:
+        if (
+            row is None
+            or row.get("replaces_request_id") is None
+            or row.get("status") == "replaced"
+        ):
             return None
         old_id = int(row["replaces_request_id"])
         old = self._requests.get(old_id)
-        if old is None or old.get("status") != "replaced":
+        expected = normalize_release_id(expected_release_id)
+        if (
+            old is None
+            or old.get("status") != "replaced"
+            or not expected
+            or expected not in {
+                normalize_release_id(old.get("mb_release_id")),
+                normalize_release_id(old.get("discogs_release_id")),
+            }
+        ):
             return None
         row["replaces_request_id"] = None
         return old_id if self.delete_request(old_id) else None

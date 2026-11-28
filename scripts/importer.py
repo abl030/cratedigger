@@ -453,7 +453,12 @@ class _ForceDisplacementDB(_ForceActionCleanupDB, Protocol):
 
     def get_request(self, request_id: int) -> AlbumRequestRow | None: ...
 
-    def delete_replaced_predecessor(self, request_id: int) -> int | None: ...
+    def delete_replaced_predecessor(
+        self,
+        request_id: int,
+        *,
+        expected_release_id: str,
+    ) -> int | None: ...
 
     def list_terminal_force_displacement_jobs(self) -> list[ImportJob]: ...
 
@@ -1091,10 +1096,13 @@ def _retire_old_request(
     unproven: the startup replay retries the whole step, and the album
     delete then answers ``not_present``.
     """
-    if job.request_id is None:
+    expected = receipt.get("expected_release_id")
+    if job.request_id is None or not isinstance(expected, str):
         return {**receipt, "deleted_request_id": None}
     try:
-        deleted = db.delete_replaced_predecessor(job.request_id)
+        deleted = db.delete_replaced_predecessor(
+            job.request_id, expected_release_id=expected,
+        )
     except Exception as exc:
         logger.exception(
             "Deleting the replaced request after job %s failed", job.id,

@@ -197,8 +197,35 @@ class TestDisplaceAfterForceImport(_Case):
         self.assertTrue(receipt["success"])
         self.assertIsNone(receipt["deleted_request_id"])
 
+    def test_a_request_replaced_again_keeps_its_lineage(self):
+        """Review of #1485: if the new request was itself replaced before
+        cleanup ran, its link is frozen lineage. Skip, do not fail forever."""
+        new = self.db.get_request(43)
+        assert new is not None
+        self.db.seed_request({**new, "status": "replaced"})
+
+        receipt = self._displace(self._job())
+
+        assert receipt is not None
+        self.assertTrue(receipt["success"])
+        self.assertIsNone(receipt["deleted_request_id"])
+        self.assertIsNotNone(self.db.get_request(42))
+
+    def test_only_the_displaced_release_request_is_deleted(self):
+        old = self.db.get_request(42)
+        assert old is not None
+        self.db.seed_request({
+            **old, "mb_release_id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+        })
+
+        receipt = self._displace(self._job())
+
+        assert receipt is not None
+        self.assertIsNone(receipt["deleted_request_id"])
+        self.assertIsNotNone(self.db.get_request(42))
+
     def test_a_failed_request_delete_is_retried(self):
-        def boom(request_id: int) -> int | None:
+        def boom(request_id: int, *, expected_release_id: str) -> int | None:
             raise RuntimeError("db down")
 
         with patch.object(self.db, "delete_replaced_predecessor", boom):
