@@ -385,6 +385,50 @@ class TestDailyFlakeUpdateScript(FakeRunnerCase):
         self.assertNotIn(old_runs[0], kept)
         self.assertEqual(kept[:13], old_runs[1:])
 
+    def _path_without(self, *missing: str) -> str:
+        """A PATH holding every inherited command except ``missing``.
+
+        A symlink farm rather than a filtered PATH: findutils shares no
+        store directory with anything else on a NixOS PATH, but on other
+        hosts it lives in /usr/bin beside bash itself.
+        """
+        farm = Path(self.tempdir.name, "path-without")
+        farm.mkdir()
+        for directory in os.environ["PATH"].split(os.pathsep):
+            if not directory or not os.path.isdir(directory):
+                continue
+            for entry in os.scandir(directory):
+                link = farm / entry.name
+                if entry.name in missing or link.exists() or link.is_symlink():
+                    continue
+                if entry.is_file() and os.access(entry.path, os.X_OK):
+                    link.symlink_to(entry.path)
+        return f"{self.fake.fake_bin}{os.pathsep}{farm}"
+
+    def test_failed_gate_reports_a_bundle_scan_that_could_not_run(self) -> None:
+        """Issue #1487: the deployed unit's PATH lacked findutils, the scan
+        ran inside a process substitution whose status nobody read, and a red
+        night's bundles were dropped with nothing said. A scan that cannot
+        run has to say so."""
+        keep_root = self._write_bundles()
+        self.fake.update_state(fault="world")
+        path = self._path_without("find")
+
+        proc = self.fake.run(
+            SCRIPT, extra_env={**self.bundle_env, "PATH": path}
+        )
+        state = self.fake.state
+
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(len(state["bundles"]), 2, proc.stderr)
+        self.assertIn(
+            "daily unstable gate: could not list check bundles", proc.stderr
+        )
+        self.assertIn(
+            "daily unstable gate: could not preserve check bundles", proc.stderr
+        )
+        self.assertFalse(keep_root.exists())
+
     def test_inherited_shuffle_seed_never_reaches_the_fixed_order_stage(
         self,
     ) -> None:
