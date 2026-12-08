@@ -127,18 +127,27 @@ preserved_bundle_runs=14
 bundle_marker="$work_root/stages-started"
 : > "$bundle_marker"
 
+# Issue #1487: every listing below lands in a file under $work_root with its
+# exit status checked, never in a process substitution. A process
+# substitution's status is discarded, so on the night the unit's PATH lacked
+# findutils, `find` printed "command not found", the loop read zero bundles,
+# and this function returned 0 with nothing preserved.
 preserve_check_bundles() {
     local runtime="${XDG_RUNTIME_DIR:-}" destination bundle i
+    local listing="$work_root/preserve-listing"
     local -a bundles=() runs=()
     if [[ -z "$runtime" || ! -d "$runtime" ]]; then
         return 0
     fi
+    if ! find "$runtime" -mindepth 1 -maxdepth 1 -type d \
+        -name 'cratedigger-checks.*' -newer "$bundle_marker" -print0 \
+        > "$listing"; then
+        echo "daily unstable gate: could not list check bundles in $runtime" >&2
+        return 1
+    fi
     while IFS= read -r -d '' bundle; do
         bundles+=("$bundle")
-    done < <(
-        find "$runtime" -mindepth 1 -maxdepth 1 -type d \
-            -name 'cratedigger-checks.*' -newer "$bundle_marker" -print0
-    )
+    done < "$listing"
     if ((${#bundles[@]} == 0)); then
         return 0
     fi
@@ -146,10 +155,15 @@ preserve_check_bundles() {
     mkdir -p -- "$destination" || return 1
     cp -a -- "${bundles[@]}" "$destination/" || return 1
     echo "daily unstable gate: check bundles preserved in $destination"
-    mapfile -t runs < <(
-        find "$preserved_bundle_root" -mindepth 1 -maxdepth 1 -type d \
-            -printf '%f\n' | sort
-    )
+    if ! find "$preserved_bundle_root" -mindepth 1 -maxdepth 1 -type d \
+        -printf '%f\n' > "$listing"; then
+        echo "daily unstable gate: could not list preserved runs for pruning" >&2
+        return 1
+    fi
+    if ! sort -o "$listing" -- "$listing"; then
+        return 1
+    fi
+    mapfile -t runs < "$listing"
     for ((i = 0; i < ${#runs[@]} - preserved_bundle_runs; i++)); do
         rm -rf -- "${preserved_bundle_root:?}/${runs[$i]}"
     done
