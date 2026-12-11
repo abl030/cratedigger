@@ -128,6 +128,13 @@ def main():
                 "scripts/run_tests.sh",
             ]:
                 stage = "tip-suite"
+            elif args == [
+                "build",
+                ".#beetsTipMirrorPatches",
+                "--no-link",
+                "--print-build-logs",
+            ]:
+                stage = "tip-mirror-patches"
             else:
                 fail(f"unexpected nix argv: {args!r}")
         elif command == "nix-shell":

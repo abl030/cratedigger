@@ -45,9 +45,12 @@ its tracebacks there. Scheduling, state paths, and notification belong to
 the downstream nixosconfig service.
 
 `scripts/daily_beets_tip_update.sh` is a separate serialized checks-only
-canary. It advances only `beets-tip`, then requires the tip build, disposable
-boundary contract, and tip-backed Pyright before making a lock-only candidate
-commit. It never supplies the deployment-owned Beets runtime. The historical
+canary. It re-resolves `beets-tip`, `mutagen-tip` and `mediafile-tip`, runs
+the whole deterministic suite in the `tip` devShell, then builds
+`.#beetsTipMirrorPatches`: `nix/beets.nix`'s deployment source patches
+(lrclib, discogs) applied to tip Beets, so an upstream rename of a patched
+string goes red here before a nixpkgs bump ships it (#1489). It publishes
+nothing and never supplies the deployment-owned Beets runtime. The historical
 matrix consumes the reviewed manifest; use
 [`scripts/refresh_beets_compat_releases.py`](../scripts/refresh_beets_compat_releases.py)
 with `--as-of YYYY-MM-DD --check` for a fixed-clock operator refresh check.
