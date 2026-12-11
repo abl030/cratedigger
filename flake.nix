@@ -58,6 +58,22 @@
       # from the exact Git revision and signed nixosconfig pin.
       version = "0-unstable-"
         + builtins.substring 0 8 (baseNameOf (toString runtimeSrc));
+
+      # `pkgs` with Beets/mutagen/mediafile at upstream tip. Overridden
+      # `pkgs` rather than a forked definition: `nix/shell.nix`,
+      # `nix/beets.nix` and `nix/package.nix` all resolve through
+      # `pkgs.python3*`, so they pick up the tip set without knowing it exists.
+      tipPkgs = pkgs: pkgs.extend (_final: prev: let
+        tipPython = import ./nix/tip-python.nix {
+          pkgs = prev;
+          beetsSrc = beets-tip;
+          mutagenSrc = mutagen-tip;
+          mediafileSrc = mediafile-tip;
+        };
+      in {
+        python3 = tipPython;
+        python3Packages = tipPython.pkgs;
+      });
     in {
       devShells = forAllSystems ({ pkgs, ... }: {
         default = import ./nix/shell.nix { inherit pkgs; };
@@ -68,18 +84,19 @@
         # the three packages under test. `nix/beets.nix` and
         # `nix/package.nix` both resolve through `pkgs.python3*`, so they
         # pick up the tip set without knowing it exists.
-        tip = import ./nix/shell.nix {
-          pkgs = pkgs.extend (_final: prev: let
-            tipPython = import ./nix/tip-python.nix {
-              pkgs = prev;
-              beetsSrc = beets-tip;
-              mutagenSrc = mutagen-tip;
-              mediafileSrc = mediafile-tip;
-            };
-          in {
-            python3 = tipPython;
-            python3Packages = tipPython.pkgs;
-          });
+        tip = import ./nix/shell.nix { pkgs = tipPkgs pkgs; };
+      });
+
+      # Checks-only, canary-only outputs that must stay out of `checks`: the
+      # stable candidate gate never depends on tip. Built by
+      # scripts/daily_beets_tip_update.sh.
+      legacyPackages = forLinux ({ pkgs, ... }: {
+        # The deployment's Beets source patches (nix/beets.nix) applied to
+        # tip Beets, so an upstream rename of a patched string goes red on
+        # the canary, not on the next nixpkgs lock refresh (#1489).
+        beetsTipMirrorPatches = import ./nix/beets-mirror-patches-check.nix {
+          pkgs = tipPkgs pkgs;
+          name = "cratedigger-beets-tip-mirror-patches-ok";
         };
       });
 
@@ -263,7 +280,8 @@ EOF
         '';
         tipPackage = import ./nix/beets-compat-package.nix {
           python = pkgs.python3Packages;
-          version = "2.13.1";
+          version = (builtins.fromTOML
+            (builtins.readFile "${beets-tip}/pyproject.toml")).project.version;
           buildBackend = "hatchling";
           src = beets-tip;
         };
@@ -460,40 +478,11 @@ EOF
           assert strangerShape == [ ];
           pkgs.runCommand "cratedigger-module-assertions-ok" { } "touch $out";
 
-        # nix/beets.nix mirror knobs: with the knobs set, the built plugin
-        # files carry the mirror URLs; with them unset, stock upstream URLs.
-        # `--replace-fail` inside beets.nix is the primary drift alarm (the
-        # patched build fails if a future beets drops the target strings);
-        # this check additionally pins the unpatched default to stock
-        # behaviour so the knobs can never become always-on.
-        beetsMirrorPatches = let
-          patched = import ./nix/beets.nix {
-            inherit pkgs;
-            discogsMirrorUrl = "https://discogs-mirror.example.test";
-            lrclibUrl = "http://lrclib.example.test/api";
-          };
-          unpatched = import ./nix/beets.nix { inherit pkgs; };
-          # Compose the patched variant into a withPackages env the same way
-          # pythonEnv does in production — the standalone build alone would
-          # leave the real deploy shape (patched beets inside the env) as
-          # the first-ever composition.
-          patchedEnv = pkgs.python3.withPackages (ps: [ patched ]);
-        in pkgs.runCommand "cratedigger-beets-mirror-patches-ok" { } ''
-          set -euo pipefail
-          p_lyrics=$(echo ${patched}/lib/python*/site-packages/beetsplug/lyrics.py)
-          p_discogs=$(echo ${patched}/lib/python*/site-packages/beetsplug/discogs/__init__.py)
-          u_lyrics=$(echo ${unpatched}/lib/python*/site-packages/beetsplug/lyrics.py)
-          u_discogs=$(echo ${unpatched}/lib/python*/site-packages/beetsplug/discogs/__init__.py)
-          grep -q 'BASE_URL = "http://lrclib.example.test/api"' "$p_lyrics"
-          grep -q '_base_url = "https://discogs-mirror.example.test"' "$p_discogs"
-          # Positive stock-URL/stock-line assertions: if the knob defaults
-          # ever became non-null (always-on mirrors), these lines change and
-          # the grep fails — a negated grep would not survive set -e anyway.
-          grep -q 'BASE_URL = "https://lrclib.net/api"' "$u_lyrics"
-          grep -q 'self.discogs_client = Client(USER_AGENT, user_token=user_token)$' "$u_discogs"
-          test -x ${patchedEnv}/bin/beet
-          touch $out
-        '';
+        # nix/beets.nix mirror knobs against the pinned Beets. The same body
+        # runs against tip as legacyPackages.beetsTipMirrorPatches.
+        beetsMirrorPatches = import ./nix/beets-mirror-patches-check.nix {
+          inherit pkgs;
+        };
 
         # Compatibility sources are checks-only inputs. Query the realised
         # closures rather than trusting this flake's separation comments:

@@ -48,7 +48,10 @@ class TestDailyBeetsTipUpdateScript(unittest.TestCase):
         # Beets, mutagen and mediafile are all at tip. The hand-picked
         # target list it replaced could not fail on a test nobody had
         # remembered to name.
-        self.assertEqual(state["stages"], ["tip-suite"])
+        # Then the deployment's Beets source patches applied to tip Beets:
+        # the suite runs stock tip, so without this leg an upstream rename
+        # of a patched string stayed green here for a month (#1489).
+        self.assertEqual(state["stages"], ["tip-suite", "tip-mirror-patches"])
         self.assertIsNone(state["stage_env"]["tip-suite"]["TEST_DB_DSN"])
         for node in ("beets-tip", "mutagen-tip", "mediafile-tip"):
             self.assertEqual(
@@ -81,7 +84,7 @@ class TestDailyBeetsTipUpdateScript(unittest.TestCase):
         state = self.fake.state
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(state["stages"], ["tip-suite"])
+        self.assertEqual(state["stages"], ["tip-suite", "tip-mirror-patches"])
         self.assertEqual(state["push_count"], 0)
 
     def test_failed_canary_reports_the_failure(self) -> None:
@@ -96,6 +99,20 @@ class TestDailyBeetsTipUpdateScript(unittest.TestCase):
         self.assertEqual(state["push_count"], 0)
         self.assertNotIn("nothing published", proc.stdout)
 
+    def test_mirror_patch_drift_at_tip_reports_the_failure(self) -> None:
+        """Issue #1489: tip Beets renamed the LRCLib constant nix/beets.nix
+        patched, and only the nixpkgs gate noticed, a month later. A tip
+        source the deployment patches cannot apply to is a red canary."""
+        self.fake.update_state(fault="tip-mirror-patches")
+
+        proc = self.fake.run(SCRIPT)
+        state = self.fake.state
+
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(state["stages"], ["tip-suite", "tip-mirror-patches"])
+        self.assertEqual(state["push_count"], 0)
+        self.assertNotIn("nothing published", proc.stdout)
+
     def test_unmoved_upstream_still_gets_a_full_suite_run(self) -> None:
         """The canary never short-circuits on the lock — it does not
         consult it. An upstream that has not moved since yesterday is still
@@ -106,7 +123,7 @@ class TestDailyBeetsTipUpdateScript(unittest.TestCase):
         state = self.fake.state
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(state["stages"], ["tip-suite"])
+        self.assertEqual(state["stages"], ["tip-suite", "tip-mirror-patches"])
         self.assertEqual(state["commit_count"], 0)
         self.assertEqual(state["push_count"], 0)
 

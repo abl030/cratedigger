@@ -41,6 +41,13 @@ nix flake update beets-tip mutagen-tip mediafile-tip
 export CRATEDIGGER_SUITE_OWNS_HEADROOM=1
 nix develop .#tip --command bash scripts/run_tests.sh
 
+# The suite runs against stock tip Beets, but production builds Beets with
+# nix/beets.nix's mirror source patches. Apply those same patches to tip so
+# an upstream rename of a patched string goes red here first, not on the
+# next nixpkgs lock refresh (#1489: Beets renamed LRCLib BASE_URL and this
+# canary stayed green for a month).
+nix build .#beetsTipMirrorPatches --no-link --print-build-logs
+
 # Deliberately no lock commit or push. The canary's product is the signal,
 # not a stored revision: it re-resolves every tip input to its branch HEAD at
 # the START of each run, so a committed value is overwritten before anything

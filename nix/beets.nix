@@ -42,10 +42,14 @@
 let
   base = pkgs.python3Packages.beets;
 
+  # Targets the URL literal, not the constant holding it: Beets 2.15
+  # renamed `LRCLib.BASE_URL` to `LRCLib.DEFAULT_URL` (and made it the
+  # default of a new `lyrics.lrclib.url` config key), which broke a patch
+  # keyed on the name (#1489). The literal is what must move; if upstream
+  # ever drops it, `--replace-fail` still fails the build.
   lrclibPatch = ''
     substituteInPlace beetsplug/lyrics.py \
-      --replace-fail 'BASE_URL = "https://lrclib.net/api"' \
-                     'BASE_URL = "${lrclibUrl}"'
+      --replace-fail '"https://lrclib.net/api"' '"${lrclibUrl}"'
   '';
 
   discogsPatch = ''

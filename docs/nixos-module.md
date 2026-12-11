@@ -1063,7 +1063,7 @@ github:abl030/cratedigger
 ├── checks.<system>.runtimeSrcPin      ← eval guard: module uses the filtered runtime source
 ├── checks.<system>.moduleAssertions   ← eval guard: external Beets capability is required and compatible
 ├── checks.<system>.checkBeetsConfigPackageBoundary ← installed checker ignores hostile inherited PYTHONPATH
-├── checks.<system>.beetsMirrorPatches ← beets mirror knobs patch/don't-patch as configured
+├── checks.<system>.beetsMirrorPatches ← beets mirror knobs patch/don't-patch as configured (tip canary: legacyPackages.<system>.beetsTipMirrorPatches)
 └── checks.<system>.packageDefault     ← the CLI bundle builds (`nix run` stays green)
 ```
 

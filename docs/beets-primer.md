@@ -82,7 +82,8 @@ attribute present fails closed. The admitted production package remains
 pre-#6681 (`cur_artist`/`cur_album`, the 3-arg `distance()`); the modern era is
 exercised only by the tip canary — which runs Cratedigger's WHOLE
 deterministic suite in the `tip` devShell (`nix develop .#tip`), whose Beets,
-mutagen and mediafile are all at upstream tip. `task_description` is covered
+mutagen and mediafile are all at upstream tip, then builds `nix/beets.nix`'s
+mirror source patches against tip Beets (`.#beetsTipMirrorPatches`). `task_description` is covered
 through the harness `choose_match`/`resolve_duplicate` contract assertions and
 the modern branch of `_beets_match_distance` through
 `tests.test_beets_distance.TestBeetsDistanceIntegrationSlice`, both now reached

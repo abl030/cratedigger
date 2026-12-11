@@ -75,7 +75,9 @@ let
       beets = import ./beets-compat-package.nix {
         python = prev;
         src = beetsSrc;
-        version = "2.13.1";
+        # Tip's own declared version, so build logs name what was built.
+        version = (builtins.fromTOML
+          (builtins.readFile "${beetsSrc}/pyproject.toml")).project.version;
         buildBackend = "hatchling";
       };
     };
