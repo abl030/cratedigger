@@ -48,7 +48,8 @@ revisions in `flake.lock` therefore record where a human last set them, not
 what was last proven green — the signal is the run itself. When tip Beets
 requires a released dependency newer than Nixpkgs ships, `nix/tip-python.nix`
 pins that one package at the needed release inside the same checks-only set
-through its `releaseAhead` helper (currently `discogs-client` 2.10, #1418).
+through its `releaseAhead` helper (none at present; `discogs-client` 2.10
+was the last, #1418, retired in #1491).
 The pin expires on its own: once Nixpkgs reaches the pinned version,
 evaluating the tip shell fails with an instruction to delete the override, so
 the canary goes red already diagnosed. The stable Nixpkgs gate never
