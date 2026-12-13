@@ -56,17 +56,6 @@ let
     packageOverrides = _final: prev: {
       mutagen = fromTip prev.mutagen mutagenSrc;
       mediafile = fromTip prev.mediafile mediafileSrc;
-      # Beets tip requires python3-discogs-client >= 2.10: its discogs
-      # plugin imports MalformedResponseError, new in 2.10 (#1418).
-      discogs-client = releaseAhead prev.discogs-client {
-        version = "2.10";
-        src = pkgs.fetchFromGitHub {
-          owner = "joalla";
-          repo = "discogs_client";
-          tag = "v2.10";
-          hash = "sha256-1Dx0KSYP15+izEfNSGfEw8lpjqSQPuhQkGntRA4srmo=";
-        };
-      };
       # Beets goes through the shared checks-only builder, which owns the
       # PEP 517 backend and metadata handling a non-release tree needs.
       # `prev` is deliberate: it resolves Beets' own base expression from
