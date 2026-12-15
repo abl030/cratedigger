@@ -920,7 +920,13 @@ can — is sufficient. The periodic loop is a genuinely separate, forked
 process with no report channel of any kind: on its first failed sample
 write it simply stops (matching this file's own pre-accounting shape),
 and `daily_resource_monitor_finish`'s ordinary `wait` on its PID observes
-that exit status directly — no inter-process signaling required. Either
+that exit status directly — no inter-process signaling required. The
+status names the step that ended the loop: `monitor_lock_failed`,
+`monitor_phase_read_failed`, `monitor_sample_failed` or
+`monitor_unlock_failed`, with `monitor_process_died` left for a signal or
+any other exit. The loop and the parent share one sample lock, and its wait
+(120 seconds) only bounds a hang: a 2-second wait let one host stall inside
+a phase boundary kill the loop (issue #1493). Either
 path forces the terminal receipt to `status=invalid`, but — this is the
 part rounds 2-4 existed to protect and the strip-back keeps — the
 per-phase breakdown for whatever DID survive is still printed above it,
