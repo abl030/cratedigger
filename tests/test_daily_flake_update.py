@@ -676,7 +676,7 @@ class TestDailyFlakeUpdateScript(FakeRunnerCase):
         during an otherwise-green run and asserts status=invalid, without
         pinning the exact reason token: depending on timing, the
         real (unstubbed) periodic loop may ALSO hit the same chmod'd
-        file and die first (`monitor_process_died`), or the in-flight
+        file and die first (`monitor_sample_failed`), or the in-flight
         set_phase boundary write may lose the race
         (`sample_write_failed`) -- both are legitimate, and this
         integration-level test cannot control that race the way the

@@ -47,7 +47,8 @@
 # cut in the round-6 strip-back) -- on its first failed sample write it
 # simply stops (matching this file's own pre-accounting shape), and
 # `daily_resource_monitor_finish`'s ordinary `wait` on its PID observes
-# that exit status directly, no inter-process signaling required.
+# that exit status directly, no inter-process signaling required. The
+# status also names the step that ended the loop (issue #1493).
 #
 # A row that lands but is malformed (a real full filesystem does not
 # reject a write atomically -- issue #1214 review F2, measured; a partial
@@ -57,6 +58,19 @@
 # what makes the receipt useful under real ENOSPC pressure on the state
 # store itself, the difference between "we have the phase breakdown" and
 # "we have nothing."
+
+# How long a sampler waits for the other one to release the sample lock. The
+# kernel drops a dead holder's lock, so this bounds a hang; it is not a
+# latency limit. At 2 seconds it was one: on 2026-12-16 the parent took about
+# ten seconds over its first phase boundaries on a stalled host, the loop gave
+# up waiting, and a healthy run lost its samples and its receipt (issue #1493).
+_CRATEDIGGER_RESOURCE_LOCK_WAIT_SECONDS=120
+
+# The periodic loop's exit statuses, one per step that can end it.
+_CRATEDIGGER_RESOURCE_LOOP_LOCK_FAILED=3
+_CRATEDIGGER_RESOURCE_LOOP_PHASE_READ_FAILED=4
+_CRATEDIGGER_RESOURCE_LOOP_SAMPLE_FAILED=5
+_CRATEDIGGER_RESOURCE_LOOP_UNLOCK_FAILED=6
 
 _daily_resource_invalid() {
     local reason="$1"
@@ -345,7 +359,9 @@ _daily_resource_lock() {
     fi
     exec {_CRATEDIGGER_RESOURCE_LOCK_FD}>"$_CRATEDIGGER_RESOURCE_LOCK" \
         || return 1
-    if ! flock -x -w 2 "$_CRATEDIGGER_RESOURCE_LOCK_FD"; then
+    if ! flock -x -w "$_CRATEDIGGER_RESOURCE_LOCK_WAIT_SECONDS" \
+        "$_CRATEDIGGER_RESOURCE_LOCK_FD";
+    then
         exec {_CRATEDIGGER_RESOURCE_LOCK_FD}>&-
         return 1
     fi
@@ -373,14 +389,15 @@ _daily_resource_record_sample_locked() {
 _daily_resource_record_current_phase_locked() {
     local phase=""
     local status=0
-    _daily_resource_lock || return 1
-    phase="$(<"$_CRATEDIGGER_RESOURCE_PHASE")" || status=1
-    if [[ -z "$phase" ]]; then
-        status=1
-    elif ((status == 0)); then
-        _daily_resource_record_sample_unlocked "$phase" || status=1
+    _daily_resource_lock || return "$_CRATEDIGGER_RESOURCE_LOOP_LOCK_FAILED"
+    if ! phase="$(<"$_CRATEDIGGER_RESOURCE_PHASE")" || [[ -z "$phase" ]]; then
+        status=$_CRATEDIGGER_RESOURCE_LOOP_PHASE_READ_FAILED
+    elif ! _daily_resource_record_sample_unlocked "$phase"; then
+        status=$_CRATEDIGGER_RESOURCE_LOOP_SAMPLE_FAILED
     fi
-    _daily_resource_unlock || status=1
+    if ! _daily_resource_unlock && ((status == 0)); then
+        status=$_CRATEDIGGER_RESOURCE_LOOP_UNLOCK_FAILED
+    fi
     return "$status"
 }
 
@@ -399,9 +416,10 @@ _daily_resource_monitor_loop() {
     # rare, exceptional event, not routine disk pressure, so there is
     # nothing useful left to quantify. daily_resource_monitor_finish's own
     # `wait` on this process's PID observes the resulting nonzero exit
-    # directly; no report channel back to the parent is needed.
+    # directly; no report channel back to the parent is needed. The status is
+    # passed through unchanged because it names the failed step.
     while [[ ! -e "$_CRATEDIGGER_RESOURCE_STOP" ]]; do
-        _daily_resource_record_current_phase_locked || return 1
+        _daily_resource_record_current_phase_locked || return
         sleep 0.25
     done
 }
@@ -565,6 +583,21 @@ daily_resource_monitor_set_phase() {
     fi
 }
 
+_daily_resource_loop_failure_reason() {
+    case "$1" in
+        "$_CRATEDIGGER_RESOURCE_LOOP_LOCK_FAILED")
+            echo monitor_lock_failed ;;
+        "$_CRATEDIGGER_RESOURCE_LOOP_PHASE_READ_FAILED")
+            echo monitor_phase_read_failed ;;
+        "$_CRATEDIGGER_RESOURCE_LOOP_SAMPLE_FAILED")
+            echo monitor_sample_failed ;;
+        "$_CRATEDIGGER_RESOURCE_LOOP_UNLOCK_FAILED")
+            echo monitor_unlock_failed ;;
+        # A signal, or anything else the loop did not choose.
+        *) echo monitor_process_died ;;
+    esac
+}
+
 daily_resource_monitor_finish() {
     local monitor_status=0 summary_status=0
     if [[ "${_CRATEDIGGER_RESOURCE_STARTED:-0}" != 1 ]]; then
@@ -585,11 +618,11 @@ daily_resource_monitor_finish() {
     _daily_resource_record_sample_locked "$_CRATEDIGGER_RESOURCE_CURRENT_PHASE" \
         || _CRATEDIGGER_RESOURCE_FAILURE_REASON=sample_write_failed
     : > "$_CRATEDIGGER_RESOURCE_STOP"
-    if ! wait "$_CRATEDIGGER_RESOURCE_PID"; then
-        monitor_status=1
-    fi
+    wait "$_CRATEDIGGER_RESOURCE_PID" || monitor_status=$?
     if ((monitor_status != 0)) && [[ -z "$_CRATEDIGGER_RESOURCE_FAILURE_REASON" ]]; then
-        _CRATEDIGGER_RESOURCE_FAILURE_REASON=monitor_process_died
+        _CRATEDIGGER_RESOURCE_FAILURE_REASON="$(
+            _daily_resource_loop_failure_reason "$monitor_status"
+        )"
     fi
     # Always summarize -- even when a failure is already known -- so the
     # per-phase breakdown for whatever survived is still printed above the

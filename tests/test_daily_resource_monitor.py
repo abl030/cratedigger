@@ -632,13 +632,13 @@ daily_resource_monitor_finish
         loop is deliberately fatal on its first sample-write failure
         (matching this file's own pre-accounting shape -- see the script
         header), not tolerant-and-counting. A real, never-restored-in-time
-        EACCES on the real samples file, held across several of the
-        loop's own 0.25s ticks, must make it die; `daily_resource_monitor_
+        EACCES on the real samples file, held until the loop is gone,
+        must make it die; `daily_resource_monitor_
         finish`'s ordinary `wait` on its PID observes that directly, with
         no report channel needed. Permissions are restored before
         `finish` so its own final sample write succeeds cleanly, isolating
-        the reason to the loop's death specifically (`monitor_process_
-        died`) rather than a second failure landing in `finish` itself.
+        the reason to the loop's own sampling step (`monitor_sample_
+        failed`) rather than a second failure landing in `finish` itself.
         Whatever the loop already sampled for "alpha" before it died must
         still be in the printed breakdown."""
         harness = r'''
@@ -651,7 +651,7 @@ daily_resource_monitor_start
 daily_resource_monitor_set_phase alpha
 sleep 0.4
 chmod 400 "$_CRATEDIGGER_RESOURCE_SAMPLES"
-sleep 1.0
+while kill -0 "$_CRATEDIGGER_RESOURCE_PID" 2>/dev/null; do sleep 0.05; done
 chmod 644 "$_CRATEDIGGER_RESOURCE_SAMPLES"
 daily_resource_monitor_finish
 '''
@@ -668,9 +668,100 @@ daily_resource_monitor_finish
 
         self.assertEqual(completed.returncode, 1, completed.stderr)
         phases, receipt = parsed_summary(completed, allowed_statuses={"invalid"})
-        self.assertEqual(receipt["reason"], "monitor_process_died")
+        self.assertEqual(receipt["reason"], "monitor_sample_failed")
         self.assertIn("alpha", phases)
         self.assertGreaterEqual(int(phases["alpha"]["samples"]), 1)
+
+    def _run_with_held_boundary(
+        self, *, hold: str, then: str, lock_wait_seconds: str = ""
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the real monitor while one phase boundary holds the sample lock.
+
+        ``mv`` publishes the phase pointer inside the lock, so a slow ``mv``
+        is a host stall landing in the parent's critical section.
+        """
+        harness = r'''
+set -euo pipefail
+source "$1"
+export XDG_RUNTIME_DIR="$2"
+export TMPDIR="$3"
+if [[ -n "$4" ]]; then
+    _CRATEDIGGER_RESOURCE_LOCK_WAIT_SECONDS="$4"
+fi
+loop_alive() { kill -0 "$_CRATEDIGGER_RESOURCE_PID" 2>/dev/null; }
+
+daily_resource_monitor_start
+mv() { HOLD; command mv "$@"; }
+daily_resource_monitor_set_phase stalled
+unset -f mv
+THEN
+daily_resource_monitor_finish
+'''.replace("HOLD", hold).replace("THEN", then)
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as scratch, \
+            tempfile.TemporaryDirectory() as state:
+            return subprocess.run(
+                [
+                    "bash", "-c", harness, "bash", str(MONITOR), scratch, state,
+                    lock_wait_seconds,
+                ],
+                cwd=REPO_ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=120,
+            )
+
+    def test_a_stalled_phase_boundary_does_not_kill_the_loop(self) -> None:
+        """Issue #1493: the loop gave up on the lock after two seconds, so a
+        host stall inside one boundary invalidated a healthy run."""
+        completed = self._run_with_held_boundary(
+            hold="sleep 3",
+            # Two rows are the parent's own; a third proves the loop resumed.
+            then=(
+                'while loop_alive && (($(grep -c "\tstalled\t"'
+                ' "$_CRATEDIGGER_RESOURCE_SAMPLES") < 3)); do sleep 0.05; done'
+            ),
+        )
+
+        phases, _ = parsed_valid_summary(completed)
+        self.assertGreater(int(phases["stalled"]["samples"]), 2)
+
+    def test_a_lock_never_released_in_time_is_named_by_the_receipt(self) -> None:
+        completed = self._run_with_held_boundary(
+            hold="while loop_alive; do sleep 0.05; done",
+            then=":",
+            lock_wait_seconds="1",
+        )
+
+        phases, receipt = parsed_summary(completed, allowed_statuses={"invalid"})
+        self.assertEqual(receipt["reason"], "monitor_lock_failed")
+        self.assertIn("stalled", phases)
+
+    def test_an_unreadable_phase_pointer_is_named_by_the_receipt(self) -> None:
+        harness = r'''
+set -euo pipefail
+source "$1"
+export XDG_RUNTIME_DIR="$2"
+export TMPDIR="$3"
+
+daily_resource_monitor_start
+rm -- "$_CRATEDIGGER_RESOURCE_PHASE"
+while kill -0 "$_CRATEDIGGER_RESOURCE_PID" 2>/dev/null; do sleep 0.05; done
+daily_resource_monitor_finish
+'''
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as scratch, \
+            tempfile.TemporaryDirectory() as state:
+            completed = subprocess.run(
+                ["bash", "-c", harness, "bash", str(MONITOR), scratch, state],
+                cwd=REPO_ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=15,
+            )
+
+        _, receipt = parsed_summary(completed, allowed_statuses={"invalid"})
+        self.assertEqual(receipt["reason"], "monitor_phase_read_failed")
 
     def test_set_phase_failure_reason_survives_total_state_dir_lockout(
         self,
