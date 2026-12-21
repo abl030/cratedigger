@@ -2929,6 +2929,10 @@ in {
       # subprocess invocations have the standard toolchain available.
       path = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.curl pkgs.jq pkgs.ffmpeg pkgs.mp3val pkgs.flac pkgs.sox];
       serviceConfig = (untrustedInputSandbox youtubeIngestSandboxWritePaths) // {
+        # yt-dlp solves YouTube's n/sig challenges with deno, whose V8 calls
+        # pkey_alloc. @system-service lacks @pkey, so the filter killed deno
+        # (SIGSYS) and YouTube answered 403 for formats needing a solve.
+        SystemCallFilter = ["@system-service" "@pkey"];
         Type = "simple";
         User = cfg.user;
         Group = cfg.group;

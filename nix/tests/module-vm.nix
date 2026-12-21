@@ -1668,6 +1668,12 @@ pkgs.testers.nixosTest {
         "/var/lib/cratedigger/youtube-ingest-temp",
         "/var/lib/cratedigger-music/Incoming",
     ])
+    # yt-dlp's deno challenge solver calls pkey_alloc; without @pkey the
+    # filter SIGSYS-kills deno and YouTube refuses the download (403).
+    youtube_syscalls = set(
+        _unit_properties("cratedigger-youtube-ingest.service")["SystemCallFilter"].split()
+    )
+    assert {"pkey_alloc", "pkey_free", "pkey_mprotect"} <= youtube_syscalls, youtube_syscalls
     for unit in (
         "cratedigger.service",
         "cratedigger-unfindable.service",
