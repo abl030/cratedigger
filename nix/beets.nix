@@ -9,6 +9,13 @@
 # the same store path can serve the Cratedigger Python environment, checker,
 # harness, and a deployment-owned plain `beet` command.
 #
+# One patch is always applied: patches/beets-inline-referenced-names.patch
+# stops the inline plugin from querying an album's items (and copying every
+# field) for expressions that read neither. The admitted %aunique keys are
+# inline fields, so stock Beets paid that for every album in the library on
+# every rendered track path: ~10 s per track at 8.7k albums, ~0.3 s patched.
+# It changes no field value. Drop it once upstream ships an equivalent.
+#
 # The two mirror patches originated in the operator's retired Home Manager
 # Beets module and remain available here as opt-in deployment knobs, null/off
 # by default so a stranger gets stock plugin behaviour:
@@ -32,7 +39,8 @@
 #     (e.g. http://192.168.1.43:3300/api) instead of lrclib.net.
 # `--replace-fail` is the drift alarm: if a future `nix flake update` ships
 # a beets whose plugin source no longer contains these strings, the build
-# fails loudly instead of silently reverting to the public APIs.
+# fails loudly instead of silently reverting to the public APIs. The inline
+# patch fails the build the same way when it no longer applies.
 {
   pkgs,
   discogsMirrorUrl ? null,
@@ -64,14 +72,13 @@ let
     (if lrclibUrl != null then lrclibPatch else "")
     + (if discogsMirrorUrl != null then discogsPatch else "");
 in
-if postPatch == "" then
-  base
-else
-  base.overridePythonAttrs (old: {
-    postPatch = (old.postPatch or "") + postPatch;
-    # The patched tree is a private runtime variant; upstream's test suite
-    # (and its network-touching doctests) already ran for the unpatched
-    # base — two URL-literal swaps don't invalidate it, and re-running it
-    # roughly doubles eval-to-deploy time on every mirror-knob change.
-    doCheck = false;
-  })
+base.overridePythonAttrs (old: {
+  patches = (old.patches or []) ++ [ ./patches/beets-inline-referenced-names.patch ];
+  postPatch = (old.postPatch or "") + postPatch;
+  # The patched tree is a private runtime variant; upstream's test suite
+  # (and its network-touching doctests) already ran for the unpatched
+  # base. The mirror knobs are URL-literal swaps, and the inline patch is
+  # exercised by nix/tests/beets-inline-contract.py. Re-running upstream's
+  # suite roughly doubles eval-to-deploy time on every change here.
+  doCheck = false;
+})

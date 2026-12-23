@@ -465,8 +465,9 @@ album_fields:
 # (issue #1463, Tristeza). The keys are the asciified values, so any two
 # albums that could render the same folder are always one %aunique set.
 # Cost: computed keys make %aunique's sibling query a Python scan of every
-# album (~0.3 s per album at 8k albums, memoized per album per process) —
-# negligible per import, hours for a whole-library `beet move`.
+# album, repeated per track because each item write empties Beets' memo.
+# nix/beets.nix patches the inline plugin so a scan costs ~0.3 s at 8.7k
+# albums; stock Beets also queries every album's items, ~10 s per track.
 # path_disambig is an inline-plugin album field: the first non-empty of
 # albumdisambig / releasegroupdisambig / catalognum / label / str(year).
 # It is never empty by construction — beets' %aunique renders an album's
