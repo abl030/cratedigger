@@ -1,0 +1,67 @@
+Give inline fields only the variables their code reads.
+
+Stock `_dict_for` copies every field of the object and runs one SQL query for
+the album's items, for every evaluation, even when the expression uses neither.
+%aunique with an inline key evaluates that field for every album in the
+library each time a path renders, so one track cost ~140k reads. Code that can
+look names up dynamically still gets everything.
+
+--- a/beetsplug/inline.py
++++ b/beetsplug/inline.py
+@@ -4,6 +4,7 @@
+ 
+ import itertools
+ import traceback
++from types import CodeType
+ from typing import TYPE_CHECKING, Any
+ 
+ from beets import config
+@@ -41,6 +42,27 @@
+     return env[FUNC_NAME]
+ 
+ 
++# Names through which code can reach variables it does not spell out.
++_DYNAMIC_NAMES = frozenset(
++    {"eval", "exec", "globals", "locals", "vars", "dir", "__builtins__"}
++)
++
++
++def _referenced_names(code: CodeType) -> frozenset[str] | None:
++    """Return every global name the code can read, nested scopes included.
++
++    None means the names cannot be determined, so all must be provided.
++    """
++    names = set(code.co_names)
++    for const in code.co_consts:
++        if isinstance(const, CodeType):
++            nested = _referenced_names(const)
++            if nested is None:
++                return None
++            names |= nested
++    return None if names & _DYNAMIC_NAMES else frozenset(names)
++
++
+ class InlinePlugin(BeetsPlugin):
+     def __init__(self) -> None:
+         super().__init__()
+@@ -95,14 +117,18 @@
+         else:
+             is_expr = True
+ 
++        # Only provide what the code reads. `items` costs a query per album, and
++        # %aunique evaluates its key fields for every album in the library.
++        names = _referenced_names(code if is_expr else func.__code__)
++
+         def _dict_for(obj: LibModel) -> JSONDict:
+             out = {}
+             for key in obj.keys(computed=False):
+-                if key == field_name:
++                if key == field_name or (names is not None and key not in names):
+                     continue
+                 out[key] = obj._get(key)
+ 
+-            if album:
++            if album and (names is None or "items" in names):
+                 out["items"] = list(obj.items())
+             return out
+ 

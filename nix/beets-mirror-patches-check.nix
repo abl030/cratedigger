@@ -6,6 +6,9 @@
 # strings); this check additionally pins the unpatched default to stock
 # behaviour so the knobs can never become always-on.
 #
+# It also runs tests/beets-inline-contract.py: the always-on inline patch keeps
+# every field value and no longer queries items once per album.
+#
 # Two callers, one body:
 #   - flake.nix `checks.beetsMirrorPatches`: the pinned nixpkgs Beets, part
 #     of the stable candidate gate.
@@ -69,5 +72,7 @@ pkgs.runCommand name { } ''
     || { echo "patched LRCLib resolves to $p_urls" >&2; exit 1; }
   test "$u_urls" = "['https://lrclib.net/api']" \
     || { echo "stock LRCLib resolves to $u_urls" >&2; exit 1; }
+  export HOME=$TMPDIR
+  ${patchedEnv}/bin/python ${./tests/beets-inline-contract.py}
   touch $out
 ''
