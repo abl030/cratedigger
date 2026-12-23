@@ -1,7 +1,7 @@
 """Behaviour and cost of the patched inline plugin, against real Beets.
 
-Run by nix/beets-mirror-patches-check.nix for the pinned and the tip Beets.
-The dev shell's tip Beets is unpatched, so this is not a tests/ member.
+Run by nix/beets-mirror-patches-check.nix for the pinned and the tip Beets,
+so it checks the package the deployment builds, mirror patches included.
 """
 
 import os
