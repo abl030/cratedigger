@@ -1269,7 +1269,6 @@ class TestFuzzRunnerProcess(unittest.TestCase):
             "    def test_a_capacity_failure(self, value):\n"
             "        self.assertIsNone(value)\n"
             "        database = Path(os.environ['HYPOTHESIS_STORAGE_DIRECTORY'])\n"
-            "        (database / 'capacity-target-pid').write_text(str(os.getpid()))\n"
             "        (database / 'invalid-infrastructure-marker').write_text('x')\n"
             "        if os.environ['FUZZ_INFRA_KIND'] == 'postgres':\n"
             "            raise DiskFull('could not extend file: No space left')\n"
@@ -1289,22 +1288,19 @@ class TestFuzzRunnerProcess(unittest.TestCase):
             "    @given(value=st.none())\n"
             "    def test_b_contaminated_failure(self, value):\n"
             "        self.assertIsNone(value)\n"
-            "        # Stay in flight until the capacity target's process has\n"
-            "        # exited, so the coordinator sees its infrastructure failure\n"
-            "        # before this slot frees up for the pending target (#1483).\n"
-            "        database = Path(os.environ['HYPOTHESIS_STORAGE_DIRECTORY'])\n"
-            "        pid_file = database / 'capacity-target-pid'\n"
+            "        # Stay in flight until the coordinator reports the capacity\n"
+            "        # failure. It stops admission before printing that line, so\n"
+            "        # this slot cannot free up for the pending target first.\n"
+            "        # The target's own exit is too early a signal: the\n"
+            "        # coordinator may not have processed it yet (#1483, #1497).\n"
+            "        runner_stdout = Path(os.environ['FUZZ_RUNNER_STDOUT'])\n"
+            "        reported = ('INFRASTRUCTURE FAIL fuzz_fixture.'\n"
+            "            'test_capacity_generated.CapacityWorld.'\n"
+            "            'test_a_capacity_failure')\n"
             "        deadline = time.monotonic() + 60\n"
-            "        while not pid_file.exists() and time.monotonic() < deadline:\n"
+            "        while (reported not in runner_stdout.read_text()\n"
+            "                and time.monotonic() < deadline):\n"
             "            time.sleep(0.05)\n"
-            "        pid = int(pid_file.read_text())\n"
-            "        while time.monotonic() < deadline:\n"
-            "            try:\n"
-            "                os.kill(pid, 0)\n"
-            "            except ProcessLookupError:\n"
-            "                break\n"
-            "            time.sleep(0.05)\n"
-            "        time.sleep(0.5)\n"
             "        self.fail('must not become a property report')\n\n"
             "    @settings(max_examples=1, database=None, deadline=None)\n"
             "    @given(value=st.none())\n"
@@ -1398,6 +1394,7 @@ class TestFuzzRunnerProcess(unittest.TestCase):
             "subtest",
         ):
             with self.subTest(kind=kind):
+                stdout_path = self.root / f"runner-stdout-{kind}.log"
                 env = {
                     **os.environ,
                     "PYTHONPATH": os.pathsep.join(
@@ -1409,37 +1406,41 @@ class TestFuzzRunnerProcess(unittest.TestCase):
                     ),
                     "HYPOTHESIS_STORAGE_DIRECTORY": str(self.database),
                     "FUZZ_INFRA_KIND": kind,
+                    "FUZZ_RUNNER_STDOUT": str(stdout_path),
                 }
-                completed = subprocess.run(
-                    [
-                        sys.executable,
-                        str(RUNNER),
-                        "--jobs",
-                        "2",
-                        "--profile",
-                        "suite",
-                        "fuzz_fixture.test_capacity_generated",
-                    ],
-                    cwd=REPO_ROOT,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                with stdout_path.open("w", encoding="utf-8") as runner_stdout:
+                    completed = subprocess.run(
+                        [
+                            sys.executable,
+                            str(RUNNER),
+                            "--jobs",
+                            "2",
+                            "--profile",
+                            "suite",
+                            "fuzz_fixture.test_capacity_generated",
+                        ],
+                        cwd=REPO_ROOT,
+                        env=env,
+                        stdout=runner_stdout,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        check=False,
+                    )
+                stdout = stdout_path.read_text(encoding="utf-8")
 
-                self.assertEqual(completed.returncode, 1)
-                self.assertIn("INFRASTRUCTURE ABORT", completed.stdout)
-                self.assertIn("property verdict invalid", completed.stdout)
-                self.assertIn("2 completed of 3", completed.stdout)
-                self.assertIn("1 not started", completed.stdout)
+                self.assertEqual(completed.returncode, 1, stdout + completed.stderr)
+                self.assertIn("INFRASTRUCTURE ABORT", stdout)
+                self.assertIn("property verdict invalid", stdout)
+                self.assertIn("2 completed of 3", stdout)
+                self.assertIn("1 not started", stdout)
                 self.assertIn(
                     "1 unittest-failed target withheld from property reporting",
-                    completed.stdout,
+                    stdout,
                 )
-                self.assertIn("--- INFRASTRUCTURE FAIL", completed.stdout)
-                self.assertNotIn("--- FAIL ", completed.stdout)
-                self.assertNotIn("DEPTH ", completed.stdout)
-                self.assertNotIn("pending-target-ran", completed.stdout)
+                self.assertIn("--- INFRASTRUCTURE FAIL", stdout)
+                self.assertNotIn("--- FAIL ", stdout)
+                self.assertNotIn("DEPTH ", stdout)
+                self.assertNotIn("pending-target-ran", stdout)
                 self.assertFalse(
                     (self.database / "invalid-infrastructure-marker").exists()
                 )
