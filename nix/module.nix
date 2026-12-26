@@ -143,6 +143,20 @@
       port = cfg.web.gatewayPort;
     })
     cfg.web.gatewayAddresses;
+  # Any proxy_set_header at a nested level already replaces every inherited
+  # one, so the gateway never sent the names below. gixy >= 0.13 (run on the
+  # generated nginx.conf at build time) fails unless each dropped header is
+  # restated; an empty value means "do not send", so these lines state the
+  # omission without changing what reaches the application (#1498).
+  # The first set is what services.nginx.recommendedProxySettings declares at
+  # http level on hosts that enable it.
+  webSuppressedForwardingHeaders = ''
+    proxy_set_header X-Real-IP "";
+    proxy_set_header X-Forwarded-For "";
+    proxy_set_header X-Forwarded-Proto "";
+    proxy_set_header X-Forwarded-Host "";
+    proxy_set_header X-Forwarded-Server "";
+  '';
   webProxyRequestConfig = ''
     proxy_http_version 1.1;
     proxy_pass_request_headers off;
@@ -155,7 +169,7 @@
     proxy_set_header Origin ''$http_origin;
     proxy_set_header Referer ''$http_referer;
     proxy_set_header X-Cratedigger-Request-Channel browser;
-  '';
+  '' + webSuppressedForwardingHeaders;
   webHealthProxyRequestConfig = ''
     # The anonymous exception is bodyless and single-request by construction.
     # Do not let a health request body become a second request on the upstream
@@ -167,7 +181,14 @@
     proxy_set_header Connection close;
     proxy_set_header Content-Length "";
     proxy_set_header Transfer-Encoding "";
-  '';
+    # Server-level request headers the health probe deliberately omits.
+    proxy_set_header Content-Type "";
+    proxy_set_header Accept "";
+    proxy_set_header Range "";
+    proxy_set_header Origin "";
+    proxy_set_header Referer "";
+    proxy_set_header X-Cratedigger-Request-Channel "";
+  '' + webSuppressedForwardingHeaders;
   webResourceIsolationConfig = ''
     add_header Content-Security-Policy "frame-ancestors 'none'" always;
     add_header X-Frame-Options "DENY" always;
