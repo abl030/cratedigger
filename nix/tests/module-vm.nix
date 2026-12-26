@@ -2652,7 +2652,12 @@ pkgs.testers.nixosTest {
         "cat /var/lib/cratedigger/test-header-recorder.jsonl"
     ).splitlines()
     assert len(smuggled_health_rows) == 1, smuggled_health_rows
-    assert json.loads(smuggled_health_rows[0])["path"] == "/healthz"
+    smuggled_health_row = json.loads(smuggled_health_rows[0])
+    assert smuggled_health_row["path"] == "/healthz"
+    assert smuggled_health_row["headers"] == {
+        "connection": ["close"],
+        "host": ["music.vm.test"],
+    }, smuggled_health_row
     machine.succeed(
         "rm -f /var/lib/cratedigger/test-header-recorder.jsonl"
     )

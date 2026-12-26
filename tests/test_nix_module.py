@@ -2221,6 +2221,24 @@ class TestWebAuthenticationModuleContract(unittest.TestCase):
         self.assertIn(
             'proxy_set_header Transfer-Encoding "";', dual["healthExtra"]
         )
+        # gixy >= 0.13 fails the consumer's build when a nested level drops an
+        # inherited proxy_set_header without restating it (#1498).
+        header_pattern = re.compile(r"proxy_set_header (\S+) (.+);")
+        gateway_headers = dict(header_pattern.findall(dual["gatewayExtra"]))
+        health_headers = dict(header_pattern.findall(dual["healthExtra"]))
+        for forwarding_header in (
+            "X-Real-IP",
+            "X-Forwarded-For",
+            "X-Forwarded-Proto",
+            "X-Forwarded-Host",
+            "X-Forwarded-Server",
+        ):
+            self.assertEqual(gateway_headers.get(forwarding_header), '""')
+        self.assertEqual(set(gateway_headers) - set(health_headers), set())
+        self.assertEqual(
+            {name for name, value in health_headers.items() if value != '""'},
+            {"Host", "Connection"},
+        )
         self.assertTrue(dual["rejectDefault"])
         self.assertEqual(dual["rejectConfig"], "return 444;")
         self.assertEqual(
