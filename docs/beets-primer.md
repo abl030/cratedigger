@@ -878,6 +878,25 @@ machine has been removed. Beets owns the atomic delete-and-replace operation;
 Cratedigger's job is to fail before mutation when Beets' would-remove set is
 not exactly one same-release album.
 
+### All-or-nothing file stage (issue #1503)
+
+Stock Beets deletes the installed duplicate, commits, and then moves the new
+files one at a time with a commit after each. A `database is locked` part-way
+lost most of an album. `harness/replacement_guard.py` patches `ImportTask` so
+removal and every move share one SQLite transaction. The installed files (and
+art) wait in a `.cratedigger-replaced-*` folder inside their album folder and
+are deleted only after the commit.
+
+On any error the rows roll back, new files return to the source folder, the
+installed files return to their old names, and the new album's rows are
+dropped. The harness then sends `import_rolled_back`; `restored: false` means
+an undo step failed and the harness log names the file. If the process is
+killed outright, nothing is undone, but the installed files are still in the
+hold folder and the installed rows are still in the library.
+
+The harness also raises Beets' SQLite `timeout` to at least 30 s. The library
+uses a rollback journal, so a slow *reader* is enough to block a commit.
+
 ### Folder exclusivity guard (issue #1465)
 
 One album per folder is a library invariant (`check_folder_exclusivity` in

@@ -206,6 +206,7 @@ from tests.harness_test_support import (
 MODE = sys.argv[1]
 OCCUPIED = MODE in ("occupied", "probe-occupied")
 PROBE = MODE.startswith("probe")
+LOCKED = MODE == "locked"
 OCCUPANT_RELEASE = "99999999-8888-7777-6666-555555555555"
 
 
@@ -269,6 +270,19 @@ with tempfile.TemporaryDirectory(prefix="cratedigger-folder-guard-") as root:
     shim = os.path.join(root, "shim")
     receipt = os.path.join(root, "receipt.json")
     write_candidate_injection_sitecustomize(shim, receipt)
+    if LOCKED:
+        # Issue #1503: the file has moved, then its row commit is refused.
+        with open(os.path.join(shim, "sitecustomize.py"), "a",
+                  encoding="utf-8") as handle:
+            handle.write("""
+import sqlite3
+from beets.library import Item
+_real_move = Item.move
+def _locked_move(self, *args, **kwargs):
+    _real_move(self, *args, **kwargs)
+    raise sqlite3.OperationalError("database is locked")
+Item.move = _locked_move
+""")
     env = {**os.environ, "BEETSDIR": beetsdir,
            "PYTHONPATH": shim + os.pathsep + os.environ.get("PYTHONPATH", "")}
     proc = subprocess.Popen(
@@ -292,7 +306,7 @@ with tempfile.TemporaryDirectory(prefix="cratedigger-folder-guard-") as root:
             proc.stdin.write(json.dumps({"resume": False}) + "\n")
             proc.stdin.flush()
     stderr = proc.stderr.read()
-    assert proc.wait() == 0, (transcript, stderr)
+    assert (proc.wait() != 0) is LOCKED, (transcript, stderr)
     read_candidate_injection_receipt(receipt)
     types = [m["type"] for m in transcript]
     assert "resolve_duplicate" in types, (transcript[-2:], stderr)
@@ -303,7 +317,18 @@ with tempfile.TemporaryDirectory(prefix="cratedigger-folder-guard-") as root:
     albums = {a.id: a for a in lib.albums()}
     library_files = [p for p, _ in manifest(library_root)]
     assert not any(".1." in os.path.basename(p) for p in library_files), library_files
-    if PROBE:
+    if LOCKED:
+        (rollback,) = [m for m in transcript if m["type"] == "import_rolled_back"]
+        assert rollback["restored"] is True, (rollback, stderr)
+        assert "database is locked" in rollback["message"], rollback
+        assert "database is locked" in stderr, stderr
+        assert set(albums) == {duplicate_id}, albums
+        assert [os.fsdecode(i.path) for i in lib.items()] == [duplicate_path]
+        assert [e for e in manifest(library_root) if e[0] != "library.db"] == [
+            e for e in before_library if e[0] != "library.db"]
+        assert [p for p, _ in manifest(source)] == [p for p, _ in before_source]
+        print("HARNESS_ROLLBACK_OK")
+    elif PROBE:
         # Issue #1465 pre-conversion probe: one report, never a refusal
         # message, and NOTHING kept, removed or moved, even though the
         # controller answered ``remove`` for the same-release duplicate.
@@ -397,6 +422,15 @@ class TestFolderGuardRealHarness(unittest.TestCase):
         control = self._run("control")
         self.assertEqual(control.returncode, 0, control.stderr)
         self.assertIn("HARNESS_CONTROL_OK", control.stdout)
+
+    def test_locked_database_mid_replacement_keeps_the_installed_copy(
+        self,
+    ) -> None:
+        proc = self._run("locked")
+        self.assertEqual(
+            proc.returncode, 0,
+            f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("HARNESS_ROLLBACK_OK", proc.stdout)
 
     def test_unoccupied_folder_imports_and_replaces_duplicate(self) -> None:
         proc = self._run("control")
