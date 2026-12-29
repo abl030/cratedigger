@@ -36,7 +36,11 @@ PINNED_M4A_HASH = bytes.fromhex(
     "0327a1996912dd14ca10b1587971c056a5b7c2bc9edf650ad427d2518c90e92d"
 )
 PINNED_OGG_HASH = bytes.fromhex(
-    "798c18cb4e12e6fe6d72fe85d78bbde2c46abec985e96112936e0f17f3a60b41"
+    "79ae5c8619b43fc82fa2471a2e9611f25dd6799f7aa5825e84a67e45e5559ec5"
+)
+# Production stores .opus digests: a move here orphans them (issue #1501).
+PINNED_OPUS_HASH = bytes.fromhex(
+    "bd887e67cb47cc76c4cfe398248499d656c62076d00ef51df3c04e3a7c9f76ac"
 )
 
 
@@ -45,7 +49,10 @@ class TestHashAudioContentHappyPath(unittest.TestCase):
 
     def test_returns_32_bytes(self) -> None:
         """Public contract: SHA-256 across all formats is exactly 32 bytes."""
-        for name in ("sine_440.flac", "sine_440.mp3", "sine_440.m4a", "sine_440.ogg"):
+        for name in (
+            "sine_440.flac", "sine_440.mp3", "sine_440.m4a", "sine_440.ogg",
+            "sine_440.opus",
+        ):
             with self.subTest(fixture=name):
                 h = hash_audio_content(FIXTURE_DIR / name)
                 self.assertEqual(len(h), 32)
@@ -71,9 +78,14 @@ class TestHashAudioContentHappyPath(unittest.TestCase):
         self.assertEqual(h, PINNED_M4A_HASH)
 
     def test_pinned_ogg_constant(self) -> None:
-        """Cross-host regression: OGG -bitexact hash is constant."""
+        """Cross-host regression: OGG bare-packet hash is constant."""
         h = hash_audio_content(FIXTURE_DIR / "sine_440.ogg")
         self.assertEqual(h, PINNED_OGG_HASH)
+
+    def test_pinned_opus_constant(self) -> None:
+        """Cross-host regression: Opus hash is constant with a pinned serial."""
+        h = hash_audio_content(FIXTURE_DIR / "sine_440.opus")
+        self.assertEqual(h, PINNED_OPUS_HASH)
 
     def test_double_hash_same_file_returns_same_bytes(self) -> None:
         """Sanity: hashing the same file twice returns identical digests."""
@@ -133,6 +145,23 @@ class TestHashAudioContentTagInvariance(unittest.TestCase):
             after = hash_audio_content(target)
             self.assertEqual(before, after, "ID3 retag must not change audio hash")
             self.assertEqual(before, PINNED_MP3_HASH)
+
+    def test_retagging_ogg_and_opus_preserves_hash(self) -> None:
+        """Vorbis comments live in header packets the hash must exclude."""
+        from mutagen.oggopus import OggOpus
+        from mutagen.oggvorbis import OggVorbis
+
+        for name, opener, pinned in (
+            ("sine_440.ogg", OggVorbis, PINNED_OGG_HASH),
+            ("sine_440.opus", OggOpus, PINNED_OPUS_HASH),
+        ):
+            with self.subTest(fixture=name), TempDir() as tmp:
+                target = tmp / name
+                shutil.copy(FIXTURE_DIR / name, target)
+                audio = opener(str(target))
+                audio["title"] = ["Totally Different Title"]
+                audio.save()
+                self.assertEqual(hash_audio_content(target), pinned)
 
 
 class TestFlacEdgeCases(unittest.TestCase):
