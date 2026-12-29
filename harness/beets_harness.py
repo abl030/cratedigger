@@ -30,11 +30,17 @@ from beets.autotag import AlbumInfo, AlbumMatch, TrackInfo, TrackMatch
 from beets.dbcore import Query
 
 try:
-    from harness import beets_compat, discogs_patches, folder_guard
+    from harness import (
+        beets_compat,
+        discogs_patches,
+        folder_guard,
+        replacement_guard,
+    )
 except ModuleNotFoundError:  # direct wrapper execution puts harness/ first
     beets_compat = importlib.import_module("beets_compat")
     discogs_patches = importlib.import_module("discogs_patches")
     folder_guard = importlib.import_module("folder_guard")
+    replacement_guard = importlib.import_module("replacement_guard")
 
 if TYPE_CHECKING:
     # Current Beets imports are type-only. Runtime aliases below deliberately
@@ -488,6 +494,15 @@ _PROBE_SKIPPED_AUTO_PLUGINS: tuple[str, ...] = ("fetchart", "lyrics", "lastgenre
 _protocol_stdout: TextIO | None = None
 
 
+def _report_import_rollback(restored: bool, error: BaseException) -> None:
+    """Tell the controller the file stage failed and was undone (#1503)."""
+    _send({
+        "type": "import_rolled_back",
+        "restored": restored,
+        "message": f"{type(error).__name__}: {error}",
+    })
+
+
 def _reserve_protocol_stdout() -> TextIO:
     """Reserve fd 1 for JSON before Beets can emit ordinary output."""
     sys.stdout.flush()
@@ -863,8 +878,8 @@ class HarnessImportSession(ImportSession):
         calls ``session.get_duplicate_action(task, found_duplicates)`` and
         stores the returned ``DuplicateAction`` on ``task.duplicate_action``.
         The ``manipulate_files`` stage later calls
-        ``task.remove_duplicates(lib)`` iff the action is ``REMOVE`` (atomic
-        add-new-then-remove-old), and ``task.skip`` becomes true for ``SKIP``.
+        ``task.remove_duplicates(lib)`` iff the action is ``REMOVE``
+        (``replacement_guard`` makes that and the moves one unit), and ``task.skip`` becomes true for ``SKIP``.
         The JSON protocol is unchanged — we emit the same ``resolve_duplicate``
         message and read the controller's decision — only the return contract
         differs (return an enum rather than mutate ``should_remove_duplicates``,
@@ -998,6 +1013,12 @@ def _run_protocol(args: argparse.Namespace) -> None:
     discogs_patches.configure_discogs_cover_art_fallback()
 
     _install_release_id_duplicate_lookup()
+    replacement_guard.raise_lock_timeout()
+    replacement_guard.install(
+        BeetsImportTask,
+        removes_duplicates=beets_compat.task_removes_duplicates,
+        on_rollback=_report_import_rollback,
+    )
 
     # Config overrides MUST happen before plugins.load_plugins() because the
     # musicbrainz plugin reads host/https settings at load time.

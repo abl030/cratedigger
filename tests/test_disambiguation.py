@@ -438,6 +438,38 @@ class TestRunImportDuplicateGuard(unittest.TestCase):
 
     @patch("harness.import_one.select.select")
     @patch("harness.import_one.subprocess.Popen")
+    def test_only_a_clean_rollback_clears_the_replaced_albums(
+        self, mock_popen, mock_select,
+    ):
+        """#1503: an undone replacement replaced nothing; a partial undo did."""
+        from harness import import_one
+
+        mock_select.return_value = ([99], [], [])
+        for restored, replaced_ids in ((True, []), (False, [10])):
+            with self.subTest(restored=restored):
+                proc = _make_harness_proc([
+                    {"type": "resolve_duplicate", "duplicate_candidates": [
+                        {"beets_album_id": 10, "mb_albumid": TARGET_MBID,
+                         "album_path": "/Beets/Target", "item_count": 10},
+                    ]},
+                    {"type": "import_rolled_back", "restored": restored,
+                     "message": "OperationalError: database is locked"},
+                ])
+                proc.poll.return_value = 1
+                proc.wait.return_value = 1
+                mock_popen.return_value = proc
+
+                outcome = import_one.run_import(
+                    "/tmp/test", TARGET_MBID, max_distance=DEFAULT_MAX_DISTANCE)
+
+                self.assertEqual(outcome.exit_code, 2)
+                self.assertEqual(
+                    [a.beets_album_id for a in outcome.replaced_albums],
+                    replaced_ids)
+                self.assertEqual(outcome.beets_owned_replacement, not restored)
+
+    @patch("harness.import_one.select.select")
+    @patch("harness.import_one.subprocess.Popen")
     def test_folder_collision_refusal_is_a_typed_guard_outcome(
         self, mock_popen, mock_select,
     ):

@@ -15,6 +15,7 @@ _HARNESS_MODULES = (
     "harness.beets_harness",
     "harness.discogs_patches",
     "harness.beets_compat",
+    "harness.replacement_guard",
 )
 
 

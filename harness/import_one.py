@@ -1507,6 +1507,21 @@ def _run_import_once(
                     file=sys.stderr,
                 )
 
+            elif msg_type == "import_rolled_back":
+                # Issue #1503: the file stage failed and the harness undid it.
+                # A clean undo means the installed copy was never replaced.
+                restored = msg.get("restored") is True
+                if restored:
+                    replaced_albums.clear()
+                    beets_owned_replacement = False
+                print(
+                    "  [ROLLBACK] Import file stage failed "
+                    f"({msg.get('message', '')}); "
+                    + ("library left as it was" if restored
+                       else "UNDO INCOMPLETE, see the harness log below"),
+                    file=sys.stderr,
+                )
+
             elif msg_type == "resolve_duplicate":
                 candidates = _duplicate_candidates_from_message(msg)
                 failure = _duplicate_remove_guard_failure(
