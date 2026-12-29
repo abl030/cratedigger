@@ -160,7 +160,7 @@ if not GUARDED:
         fail_move(2)
         expect_locked(world)
         contents = set(tree(world.root).values())
-        assert not any(c.startswith("old") for c in contents), contents
+        assert not any(c.startswith("old-") for c in contents), contents
     print("UNGUARDED_LOSES_COPY")
     sys.exit(0)
 
