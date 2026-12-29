@@ -13,6 +13,13 @@ the resulting metadata-stripped frame stream. ``-c copy`` means we never
 re-encode lossy audio, so the hash is stable as long as the underlying file's
 audio frames are byte-identical.
 
+Digests are stored (``bad_audio_hashes``, candidate evidence) and compared
+later, so they must also survive ffmpeg upgrades. ffmpeg 9.1 broke that for Ogg
+twice (issue #1501): it derives the stream serial from the headers unless told
+otherwise, and it computes Vorbis page timestamps differently. ``.opus`` pins
+the serial, which keeps every stored digest valid. ``.ogg`` hashes the bare
+packets, with no container bytes for ffmpeg to change.
+
 Format-mismatch evasion (same source → FLAC vs MP3 → different hashes) is
 deliberately accepted in v1; the lookup composite key is ``(hash, audio_format)``
 which means a poisoned MP3 cannot match against a FLAC entry anyway. See plan
@@ -29,15 +36,15 @@ from typing import Final
 _CHUNK_SIZE: Final[int] = 64 * 1024
 _FFMPEG_TIMEOUT_S: Final[int] = 60
 
-# Map normalised format -> muxer name passed to `ffmpeg -f`.
+# Map normalised format -> output arguments, ending in the `ffmpeg -f` muxer.
 # FLAC is hashed over raw PCM rather than the .flac container so that the
 # public 32-byte SHA-256 contract holds uniformly.
-_LOSSY_MUXERS: Final[dict[str, str]] = {
-    "mp3": "mp3",
-    "m4a": "adts",
-    "aac": "adts",
-    "ogg": "ogg",
-    "opus": "ogg",
+_LOSSY_OUTPUT_ARGS: Final[dict[str, tuple[str, ...]]] = {
+    "mp3": ("-f", "mp3"),
+    "m4a": ("-f", "adts"),
+    "aac": ("-f", "adts"),
+    "ogg": ("-f", "data"),
+    "opus": ("-serial_offset", "0", "-f", "ogg"),
 }
 
 # Extension -> normalised format.
@@ -142,7 +149,7 @@ def _hash_flac_pcm(path: Path) -> bytes:
     return _hash_subprocess_stdout(cmd)
 
 
-def _hash_lossy_container(path: Path, muxer: str) -> bytes:
+def _hash_lossy_container(path: Path, output_args: tuple[str, ...]) -> bytes:
     """Strip metadata from a lossy file with ``-c copy`` and SHA-256 the result.
 
     ``-c copy`` is critical: it means ffmpeg passes through the original
@@ -152,6 +159,7 @@ def _hash_lossy_container(path: Path, muxer: str) -> bytes:
     ``-fflags +bitexact`` and ``-flags +bitexact`` suppress non-deterministic
     metadata (notably the OGG bitstream-serial, which ffmpeg otherwise
     randomises per invocation, breaking the hash even on identical input).
+    Since ffmpeg 9.1 that serial also needs an explicit ``-serial_offset``.
     """
     cmd = [
         "ffmpeg",
@@ -164,7 +172,7 @@ def _hash_lossy_container(path: Path, muxer: str) -> bytes:
         "-map_metadata", "-1",
         "-flags", "+bitexact",
         "-fflags", "+bitexact",
-        "-f", muxer,
+        *output_args,
         "-",
     ]
     return _hash_subprocess_stdout(cmd)
@@ -233,7 +241,7 @@ def hash_audio_content(path: Path, audio_format: str | None = None) -> bytes:
         # naturally falls through to the same code path.
         return _hash_flac_pcm(path)
 
-    muxer = _LOSSY_MUXERS.get(fmt)
-    if muxer is None:
+    output_args = _LOSSY_OUTPUT_ARGS.get(fmt)
+    if output_args is None:
         raise AudioHashError(f"unsupported format: {fmt!r}")
-    return _hash_lossy_container(path, muxer)
+    return _hash_lossy_container(path, output_args)

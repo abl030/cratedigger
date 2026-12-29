@@ -346,7 +346,7 @@ class Shape(NamedTuple):
 
     ``annotation`` is an arbitrary type expression (``int``, ``str | None``,
     ``dict[str, object]``, a Struct class), which has no single static type
-    — it is handed straight to ``msgspec.defstruct``.
+    — it becomes a ``msgspec.Struct`` field annotation.
     """
 
     annotation: object
@@ -428,13 +428,14 @@ class TestWatchedFieldDerivationProperties(unittest.TestCase):
     ) -> None:
         shape_by_name = {
             f"f{index}": shape for index, shape in enumerate(shape_list)}
-        struct = msgspec.defstruct(
-            "GeneratedOutput",
-            [  # pyright: ignore[reportArgumentType]
-                (name, shape.annotation)
-                for name, shape in shape_by_name.items()
-            ],
-        )
+        # Not ``msgspec.defstruct``: its stub wants ``type`` before msgspec
+        # 0.22 and accepts anything after, so a suppression on the fields
+        # would be required by one version and unnecessary under the other.
+        struct = type("GeneratedOutput", (msgspec.Struct,), {
+            "__annotations__": {
+                name: shape.annotation for name, shape in shape_by_name.items()
+            },
+        })
         check_derivation_matches_the_shapes(
             shape_by_name,
             watched_field_names(struct),

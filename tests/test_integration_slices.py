@@ -4504,8 +4504,8 @@ class TestBadAudioHashSlice(unittest.TestCase):
 
         self.assertFalse(measurement.audio_corrupt)
         self.assertIsNone(measurement.matched_bad_hash_id)
-        self.assertEqual(hashfn.call_count, 4)
-        self.assertEqual(len(measurement.source_audio_hashes), 4)
+        self.assertEqual(hashfn.call_count, 5)
+        self.assertEqual(len(measurement.source_audio_hashes), 5)
         lookup.assert_not_called()
         self.assertEqual(len(db.denylist), 0)
 

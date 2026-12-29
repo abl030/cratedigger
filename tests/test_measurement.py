@@ -552,6 +552,7 @@ class TestIterAudioFiles(unittest.TestCase):
         self.assertIn("sine_440.mp3", names)
         self.assertIn("sine_440.m4a", names)
         self.assertIn("sine_440.ogg", names)
+        self.assertIn("sine_440.opus", names)
 
 
 class TestBadAudioHashGateFastPath(unittest.TestCase):
@@ -590,7 +591,8 @@ class TestBadAudioHashGateFastPath(unittest.TestCase):
         self.assertEqual(db.lookup_bad_audio_hash_calls, [])
         self.assertEqual(
             set(m.source_audio_hashes),
-            {"sine_440.flac", "sine_440.mp3", "sine_440.m4a", "sine_440.ogg"},
+            {"sine_440.flac", "sine_440.mp3", "sine_440.m4a", "sine_440.ogg",
+             "sine_440.opus"},
         )
         self.assertEqual(
             m.source_audio_hashes["sine_440.flac"],
@@ -611,8 +613,8 @@ class TestBadAudioHashGateFastPath(unittest.TestCase):
             side_effect=lambda path, _fmt: bytes([len(path.name)]) * 32,
         ) as hashfn:
             m = self._measure(db)
-        self.assertEqual(hashfn.call_count, 4)
-        self.assertEqual(len(db.lookup_bad_audio_hash_calls), 4)
+        self.assertEqual(hashfn.call_count, 5)
+        self.assertEqual(len(db.lookup_bad_audio_hash_calls), 5)
         self.assertIsNone(m.matched_bad_hash_id)
 
     def test_no_gate_port_hashes_nothing(self):
